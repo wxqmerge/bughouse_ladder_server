@@ -21,6 +21,9 @@ ralph-loop.local.md
 node_modules
 dist
 dist-ssr
+# Served copy of the built app (update.sh copies dist/index.html here for
+# root-path serving at /<instance>/; the Vite source entry stays index.html)
+/published.html
 src/temp/
 *.local
 

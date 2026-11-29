@@ -98,9 +98,16 @@ Works because frontend and backend share the same origin per subdomain (nginx pr
 
 | Config | URL Format | Purpose |
 |--------|------------|---------|
-| Server + key | `?config=1&server=http://host:port&key=yourkey` | Connect to server (overrides auto-detect) |
+| Key only (preferred) | `#key=yourkey` | Store key for the current origin — the fragment never reaches nginx/server logs |
+| Server + key (preferred) | `#config=1&server=http://host:port&key=yourkey` | Full config via link-safe fragment |
+| Server + key (legacy) | `?config=1&server=http://host:port&key=yourkey` | Same, but the key passes through server logs |
 | Local mode | `?config=2` | Reset to local mode |
 | Remote file | `?config=3&file=http://host/file.tab` | Fetch and load .tab/.xls |
+
+Anyone opening the app (no key) gets **view-only** access; the menu bar's
+"API Key…" item (or the VIEW-ONLY badge) opens a quick dialog to enter,
+replace, or remove the key — it is verified against `/api/auth/verify`
+before being stored.
 
 ### Drag & Drop (Local Files)
 
@@ -136,6 +143,11 @@ Drag a `.tab`, `.xls`, or `.txt` file onto the splash screen to load it directly
 |--------|----------|------|-------------|
 | `POST` | `/api/games` | User/Admin key | Submit game result |
 | `POST` | `/api/games/batch` | User/Admin key | Batch submit games |
+
+### Auth
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| `GET` | `/api/auth/verify` | `X-API-Key` header | Returns `{data:{role}}` for the submitted key (401 wrong/missing, 403 server has no keys configured) |
 
 ---
 

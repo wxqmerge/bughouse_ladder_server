@@ -48,10 +48,10 @@ for dir in "$BASE"/*/; do
     echo "--- $name ---"
     echo "  Domain: $proj_domain"
     echo ""
-    echo "  Admin:"
-    echo "    https://$parent_domain/$name/dist/?key=$admin_key"
+    echo "  Admin (key travels in the #fragment — never reaches the server):"
+    echo "    https://$parent_domain/$name/#key=$admin_key"
     echo ""
     echo "  View:"
-    echo "    https://$parent_domain/$name/dist/"
+    echo "    https://$parent_domain/$name/"
     echo ""
 done

@@ -3,10 +3,11 @@
 ## Architecture
 
 ```
-Browser → your-domain.com/my-project/dist/ → my-project.your-domain.com (HTTPS) → Nginx → localhost:3000
+Browser → your-domain.com/my-project/ (published.html, root-path serving)
+        → my-project.your-domain.com/api/... (HTTPS) → Nginx → localhost:3000
 ```
 
-The frontend is served from `your-domain.com/<project-name>/dist/`. The subdomain `<project-name>.your-domain.com` is always the same as the project directory name. When the client needs API data, it calls `https://<project-name>.your-domain.com/api/...`, which Nginx proxies to the backend.
+The frontend is served at `your-domain.com/<project-name>/` — no `/dist/` hop (hiker-style). `deploy/update.sh` builds to `dist/` and copies `dist/index.html` to the gitignored `published.html` at the repo root (step 6b); nginx serves that via `deploy/nginx/ladder-app-location.conf.template` and 301-redirects old `/dist/` bookmarks. Fully-proxied subdomain instances instead get the SPA straight from Express. The subdomain `<project-name>.your-domain.com` is always the same as the project directory name. When the client needs API data, it calls `https://<project-name>.your-domain.com/api/...`, which Nginx proxies to the backend.
 
 ## Naming Convention
 
@@ -144,17 +145,9 @@ sudo ./deploy/create_html.sh    # writes ~/ladder-bookmarks-<date>.html, mode 06
 
 Download, import into the browser, then `shred -u` the file on the server and locally. Regenerate after every rotation.
 
-Shortcut URLs send `?key=...` in the request, which nginx records in `access.log` by default. Fix once for all apps on the server:
+Config URLs carry the key in the **`#key=` fragment**, which browsers never send to nginx — no access-log leakage by construction, and no `access_log off` hack needed. (Boxes still running the legacy `/dist/` + `?key=` scheme can be patched with the now-superseded `deploy/fix-dist-nolog.sh`; `verify.sh` section 19 warns while `?key=` entries exist in readable logs.)
 
-```bash
-sudo bash ./deploy/fix-dist-nolog.sh --dry-run   # review diff
-sudo bash ./deploy/fix-dist-nolog.sh             # insert access_log off into all /dist/ locations, nginx -t + reload
-sudo bash ./deploy/fix-dist-nolog.sh --test --purge-logs   # prove fix, erase logged keys
-```
-
-Covers every parent domain found in `/etc/nginx/sites-available` (all ladder instances and other apps). Vhosts without a dedicated `/dist/` location are reported for a manual one-line addition (`deploy/nginx/dist-nolog.conf`). `verify.sh` section 19 warns while `?key=` entries exist in readable logs.
-
-The nginx-served `/dist/` frontend gets no CSP from the Node app — add `deploy/nginx/csp.conf` (CSP + `nosniff`/`frame-ancestors` headers) to the parent vhost as well.
+The nginx-served frontend gets no CSP from the Node app — add `deploy/nginx/csp.conf` (CSP + `nosniff`/`frame-ancestors` headers) to the parent vhost as well. The singlefile bundle REQUIRES `'unsafe-inline'` in `script-src`, otherwise the app renders blank.
 
 ### Local development keys (Windows)
 
@@ -170,24 +163,24 @@ Never hardcode keys in `.bat`/`.ps1` scripts, tests, or docs.
 
 ## Example URLs
 
-| Project  | Subdomain              | Config URL |
+| Project  | Subdomain              | Admin URL (key in fragment — never reaches the server) |
 |----------|------------------------|------------|
-| my-project | my-project.your-domain.com | https://your-domain.com/my-project/dist/?config=1&server=https://my-project.your-domain.com&key=mykey |
-| rel-ladder | rel-ladder.your-domain.com | https://your-domain.com/rel-ladder/dist/?config=1&server=https://rel-ladder.your-domain.com&key=mykey |
+| my-project | my-project.your-domain.com | https://your-domain.com/my-project/#key=mykey |
+| rel-ladder | rel-ladder.your-domain.com | https://your-domain.com/rel-ladder/#key=mykey |
 
 ## Frontend Config Strings
 
 **Development:**
 ```
-https://your-domain.com/my-project/dist/?config=1&server=https://my-project.your-domain.com&key=mykey
+https://your-domain.com/my-project/#key=mykey
 ```
 
 **Release:**
 ```
-https://your-domain.com/rel-ladder/dist/?config=1&server=https://rel-ladder.your-domain.com&key=mykey
+https://your-domain.com/rel-ladder/#key=mykey
 ```
 
-Enter the API key in Settings > Server Connection.
+The server is auto-detected from the page's own URL; opening the link without a key gives view-only access, and the key in the fragment elevates to user/admin after verification (`/api/auth/verify`). Keys can also be entered at any time via the menu bar's "API Key…" dialog.
 
 ## Nginx Configs
 

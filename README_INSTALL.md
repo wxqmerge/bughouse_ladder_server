@@ -389,13 +389,15 @@ Share a single URL with users to auto-configure everything (overrides auto-detec
 
 | Config | URL Format | Purpose |
 |--------|------------|---------|
-| Server + API key | `?config=1&server=http://host:port&key=yourkey` | Full server connection (user or admin key) |
+| API key only (preferred) | `#key=yourkey` | Store key for the current origin (view-only → user/admin). Fragment never reaches server logs |
+| Server + API key (preferred) | `#config=1&server=http://host:port&key=yourkey` | Full server connection via link-safe fragment |
+| Server + API key (legacy) | `?config=1&server=http://host:port&key=yourkey` | Same, but the key passes through server logs |
 | Local mode | `?config=2` | Reset to local (no server) |
 | Remote file load | `?config=3&file=http://host/file.tab` | Fetch and load .tab/.xls from URL |
 
 **Example for production deployment:**
 ```
-http://your-domain.com/?config=1&server=http://your-server:port&key=your-api-key-here
+https://your-domain.com/my-project/#key=your-api-key-here
 ```
 
 #### Method 4: Drag & Drop (Local Files)
@@ -499,9 +501,11 @@ To run multiple ladder versions (e.g., development and release) on the same serv
 ### Architecture
 
 ```
-Browser → your-domain.com/my-project/dist/ → my-project.your-domain.com (HTTPS) → Nginx → localhost:3000
-Browser → your-domain.com/rel-ladder/dist/ → rel-ladder.your-domain.com (HTTPS) → Nginx → localhost:3001
+Browser → your-domain.com/my-project/ → my-project.your-domain.com (HTTPS) → Nginx → localhost:3000
+Browser → your-domain.com/rel-ladder/ → rel-ladder.your-domain.com (HTTPS) → Nginx → localhost:3001
 ```
+
+Path-served frontends are published as `published.html` at the repo root by `deploy/update.sh` and served by the location blocks in `deploy/nginx/ladder-app-location.conf.template` (old `/dist/` URLs 301 to the root).
 
 ### Service Files
 
@@ -634,12 +638,12 @@ sudo nginx -t && sudo systemctl reload nginx
 
 **Development:**
 ```
-https://your-domain.com/my-project/dist/?config=1&server=https://my-project.your-domain.com&key=mykey
+https://your-domain.com/my-project/#key=mykey
 ```
 
 **Release:**
 ```
-https://your-domain.com/rel-ladder/dist/?config=1&server=https://rel-ladder.your-domain.com&key=mykey
+https://your-domain.com/rel-ladder/#key=mykey
 ```
 
 ### SSL for Multiple Subdomains

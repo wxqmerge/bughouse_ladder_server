@@ -33,6 +33,43 @@ export function getKeyPrefix(): string {
   return derivePrefixFromLocation(window.location.hostname, window.location.pathname);
 }
 
+/**
+ * One-time key migration when the app's URL path changes shape (e.g. the
+ * legacy /<instance>/dist/ serving moving to root /<instance>/ serving).
+ * Storage prefixes are derived from the path, so without this the old
+ * localStorage (players, settings, delta queue, user settings) would be
+ * orphaned. Keys are COPIED, not moved: rolling back to the old URL keeps
+ * working. Safe to call on every load (no-op when prefixes match).
+ */
+export function migrateLegacyLocationKeys(): void {
+  try {
+    const currentPrefix = getKeyPrefix();
+    const legacyPrefix = derivePrefixFromLocation(window.location.hostname, window.location.pathname + 'dist/');
+    if (legacyPrefix === currentPrefix) return;
+    const legacyKeys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(legacyPrefix)) legacyKeys.push(k);
+    }
+    let migrated = 0;
+    for (const legacyKey of legacyKeys) {
+      const newKey = currentPrefix + legacyKey.slice(legacyPrefix.length);
+      if (localStorage.getItem(newKey) === null) {
+        const value = localStorage.getItem(legacyKey);
+        if (value !== null) {
+          localStorage.setItem(newKey, value);
+          migrated++;
+        }
+      }
+    }
+    if (migrated > 0) {
+      console.debug(`[STORAGE] Migrated ${migrated} key(s) from legacy prefix ${legacyPrefix} to ${currentPrefix}`);
+    }
+  } catch (error) {
+    console.error('[STORAGE] Legacy location key migration failed:', error);
+  }
+}
+
 function buildKey(keyName: string): string {
   return getKeyPrefix() + keyName;
 }

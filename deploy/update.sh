@@ -205,6 +205,22 @@ if ! npm run build; then
     exit 1
 fi
 
+# 6b. Publish the built frontend as published.html at the repo root
+# (hiker-style serving: the app is reached at /<instance>/ with no /dist/ hop).
+# The root Vite SOURCE entry stays index.html; published.html is the served
+# COPY and is gitignored, so git pull in step 2 never conflicts with it (no
+# hiker-style stash trap).
+echo "[6b/10] Publishing frontend (published.html)..."
+if [ ! -f "dist/index.html" ]; then
+    echo "  ERROR: dist/index.html missing after build - cannot publish."
+    exit 1
+fi
+rm -f index-*.js.map
+cp -f dist/index.html published.html
+cp -f dist/*.map ./ 2>/dev/null || true
+chmod 644 published.html 2>/dev/null || true
+echo "  Published published.html (+ sourcemaps) at repo root for /<instance>/ serving."
+
 # 7. Build server
 echo "[7/10] Building server..."
    if [ -d "server" ] && [ -f "server/package.json" ]; then

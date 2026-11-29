@@ -8,6 +8,10 @@ const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'ut
 const BUILD_TIMESTAMP = Date.now().toString();
 
 export default defineConfig({
+  // Relative base: the singlefile bundle is inlined, but leftover references
+  // (favicon) must resolve under the app's path when served at /<instance>/
+  // (hiker-style root serving) instead of the parent host root.
+  base: './',
   plugins: [
     react(),
     viteSingleFile(),

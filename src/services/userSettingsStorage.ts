@@ -12,6 +12,7 @@
  */
 
 import { gatedFetch } from '../utils/requestGate';
+import { verifyApiKey } from '../utils/authCheck';
 import { DEFAULT_GAME_RESULTS } from '../../shared/types';
 import { derivePrefixFromLocation } from './storageService';
 
@@ -26,7 +27,16 @@ export function getUserSettingsKey(): string {
 export interface UserSettings {
   server: string;    // e.g., "omen.com:3000" or "http://localhost:3000" - empty = local mode
   apiKey: string;    // API key for authentication (optional)
+  // Role the stored key was last verified as (via /api/auth/verify). Only
+  // informational — every API request still authenticates with the raw key.
+  apiKeyRole?: 'admin' | 'user' | '';
+  // When the current apiKey was stored; drives the TTL below.
+  apiKeyTs?: number;
 }
+
+// Stored keys must not sit in localStorage indefinitely (hiker-parity): after
+// the TTL the key is dropped and the quick API-key dialog will ask again.
+export const API_KEY_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 export function normalizeServerUrl(input: string): string {
   let url = input.trim();
@@ -41,7 +51,10 @@ export function normalizeServerUrl(input: string): string {
 }
 
 /**
- * Load user settings from localStorage
+ * Load user settings from localStorage.
+ * Enforces the stored-key TTL (hiker semantics): a key without a timestamp
+ * is stamped now (self-heal for pre-TTL saves); an expired key is dropped,
+ * keeping the server connection so the app stays in viewer mode.
  */
 export const loadUserSettings = (): UserSettings => {
   try {
@@ -49,10 +62,25 @@ export const loadUserSettings = (): UserSettings => {
     if (stored) {
       const parsed = JSON.parse(stored);
       if (parsed && typeof parsed === 'object') {
-        return {
+        const settings: UserSettings = {
           server: parsed.server || '',
           apiKey: parsed.apiKey || '',
+          apiKeyRole: parsed.apiKeyRole === 'admin' || parsed.apiKeyRole === 'user' ? parsed.apiKeyRole : '',
+          apiKeyTs: typeof parsed.apiKeyTs === 'number' ? parsed.apiKeyTs : 0,
         };
+        if (settings.apiKey) {
+          if (!settings.apiKeyTs) {
+            settings.apiKeyTs = Date.now();
+            localStorage.setItem(getUserSettingsKey(), JSON.stringify(settings));
+          } else if (Date.now() - settings.apiKeyTs > API_KEY_TTL_MS) {
+            console.debug('[UserSettings] Stored API key expired (TTL) — dropping key, staying in viewer mode');
+            settings.apiKey = '';
+            settings.apiKeyRole = '';
+            settings.apiKeyTs = 0;
+            localStorage.setItem(getUserSettingsKey(), JSON.stringify(settings));
+          }
+        }
+        return settings;
       }
       return { server: '', apiKey: '' };
     }
@@ -63,17 +91,50 @@ export const loadUserSettings = (): UserSettings => {
 };
 
 /**
- * Save user settings to localStorage
+ * Save user settings to localStorage. The API-key timestamp is refreshed
+ * whenever the key changes (and cleared when it is removed), so re-saving
+ * unrelated settings never silently extends the key's life.
  */
 export const saveUserSettings = (settings: UserSettings): void => {
   try {
     const normalizedServer = normalizeServerUrl(settings.server);
-    localStorage.setItem(getUserSettingsKey(), JSON.stringify({ ...settings, server: normalizedServer }));
+    let previous: Record<string, unknown> | null = null;
+    try {
+      previous = JSON.parse(localStorage.getItem(getUserSettingsKey()) || 'null');
+    } catch {
+      previous = null;
+    }
+    let apiKeyTs = settings.apiKeyTs ?? 0;
+    if (settings.apiKey) {
+      const keyUnchanged = !!(previous && previous.apiKey === settings.apiKey && typeof previous.apiKeyTs === 'number' && previous.apiKeyTs > 0);
+      apiKeyTs = keyUnchanged ? (previous as { apiKeyTs: number }).apiKeyTs : Date.now();
+    } else {
+      apiKeyTs = 0;
+    }
+    localStorage.setItem(getUserSettingsKey(), JSON.stringify({ ...settings, server: normalizedServer, apiKeyTs }));
     console.debug('[UserSettings] Saved settings:', { server: normalizedServer || '(empty)', apiKey: settings.apiKey ? '(set)' : '(empty)' });
   } catch (error) {
     console.error('[UserSettings] Failed to save settings:', error);
   }
 };
+
+/**
+ * Patch the role of the currently stored key after background verification
+ * (does not touch the key itself or the timestamp).
+ */
+export function updateStoredKeyRole(role: 'admin' | 'user'): void {
+  try {
+    const stored = localStorage.getItem(getUserSettingsKey());
+    if (!stored) return;
+    const parsed = JSON.parse(stored);
+    if (parsed && typeof parsed === 'object' && parsed.apiKey) {
+      parsed.apiKeyRole = role;
+      localStorage.setItem(getUserSettingsKey(), JSON.stringify(parsed));
+    }
+  } catch (error) {
+    console.error('[UserSettings] Failed to update stored key role:', error);
+  }
+}
 
 /**
  * Clear user settings from localStorage
@@ -163,48 +224,72 @@ export async function loadRemoteFile(fileUrl: string): Promise<{ success: boolea
 }
 
 /**
- * Load config from URL query params:
+ * Load config from URL query params or a URL fragment (hiker-style):
  *   ?config=1&server=http://host:port&key=abc123  → server connection
  *   ?config=2                                     → reset to local mode
  *   ?config=3&file=http://host/file.tab            → remote file load (.tab or .xls)
  *   ?config=4                                     → clear all game results, keep players
+ *   #key=abc123 / #config=1&server=...&key=...     → same semantics, but the
+ *       fragment is never sent to nginx/the server, so bootstrap keys cannot
+ *       leak into access logs or history. Fragment params take precedence
+ *       over query params of the same name; both are stripped after use.
  */
 let configHandled = false;
 
 export async function loadConfigFromUrl(): Promise<boolean> {
   const url = new URL(window.location.href);
-  const configType = url.searchParams.get('config');
-  const keyOnly = url.searchParams.get('key') && !configType;
+  // Fragment params (everything after '#') are never sent to the server, so
+  // one-time bootstrap links are safe to share. They override legacy query
+  // params of the same name.
+  const fragParams = new URLSearchParams(url.hash.replace(/^#/, ''));
+  const getParam = (name: string): string | null => fragParams.get(name) ?? url.searchParams.get(name);
+
+  const configType = getParam('config');
+  const keyOnly = getParam('key') && !configType;
 
   // Apply exactly once per page load. App re-renders used to re-run this on
   // every render, re-firing alerts and duplicating remote fetches.
   if (configHandled || (!configType && !keyOnly)) return false;
   configHandled = true;
 
-  // Always strip config params (incl. key) so they don't linger in the URL,
-  // get logged by proxies, or re-apply on the next render/reload.
+  // Always strip config params (incl. key, incl. the whole fragment) so they
+  // don't linger in the URL, get logged by proxies, or re-apply on the next
+  // render/reload.
   const clearConfigParams = () => {
     url.searchParams.delete('config');
     url.searchParams.delete('server');
     url.searchParams.delete('key');
     url.searchParams.delete('file');
+    url.hash = '';
     window.history.replaceState({}, '', url.toString());
+  };
+
+  // Background role verification for a freshly stored key (non-blocking; the
+  // dialog / badge refresh on next load if this never completes).
+  const verifyStoredKeyInBackground = (serverUrl: string, apiKey: string) => {
+    if (!serverUrl || !apiKey.trim()) return;
+    void verifyApiKey(serverUrl, apiKey).then((role) => {
+      if (role) updateStoredKeyRole(role);
+    });
   };
 
   // Shortcut: ?key=... alone → connect to current origin
   if (keyOnly) {
+    const apiKey = (getParam('key') || '').trim();
+    const server = normalizeServerUrl(window.location.origin);
     saveUserSettings({
-      server: normalizeServerUrl(window.location.origin),
-      apiKey: (url.searchParams.get('key') || '').trim(),
+      server,
+      apiKey,
     });
+    verifyStoredKeyInBackground(server, apiKey);
     clearConfigParams();
     return true;
   }
 
   // Server connection: ?config=1&server=...&key=...
   if (configType === '1') {
-    const serverUrl = url.searchParams.get('server') || '';
-    const apiKey = url.searchParams.get('key') || '';
+    const serverUrl = getParam('server') || '';
+    const apiKey = getParam('key') || '';
 
     if (!serverUrl.trim()) {
       alert('Missing server URL. Use: ?config=1&server=http://host:port&key=yourkey');
@@ -243,11 +328,12 @@ export async function loadConfigFromUrl(): Promise<boolean> {
       server: normalized,
       apiKey: apiKey.trim(),
     });
+    verifyStoredKeyInBackground(normalized, apiKey);
   }
   
   // Remote file load: ?config=3&file=http://host/file.tab
   else if (configType === '3') {
-    const fileUrl = url.searchParams.get('file');
+    const fileUrl = getParam('file');
     
     if (!fileUrl) {
       alert('Missing file URL. Use: ?config=3&file=http://host/file.tab');

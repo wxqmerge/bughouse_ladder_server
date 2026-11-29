@@ -1,6 +1,11 @@
 #!/bin/bash
 # Fix nginx ?key=<secret> leak in access logs — ALL projects on the server.
 #
+# SUPERSEDED (2026-11): new deployments use root-path serving
+# (deploy/nginx/ladder-app-location.conf.template) and #fragment key URLs, so
+# secrets never reach a query string or the access log. Run this script only
+# on boxes that still serve /<instance>/dist/ with ?key= shortcut URLs.
+#
 # The config shortcut URL (e.g. https://app.example.com/dist/?key=<secret>) puts
 # the live API key into the nginx access log on every load. This script:
 #   1. finds the parent-domain vhost(s) (root /var/www/html) and adds no-log

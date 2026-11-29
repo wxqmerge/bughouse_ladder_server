@@ -99,6 +99,11 @@ fi
 if [ -f server/dist/index.js ]; then
     echo "  [INFO] server/dist/index.js exists ($(wc -c < server/dist/index.js) bytes)"
 fi
+if [ -f published.html ]; then
+    echo "  [INFO] published.html exists ($(wc -c < published.html) bytes — served at /$PROJECT_NAME/)"
+else
+    echo "  [INFO] published.html missing — run deploy/update.sh to publish the frontend for root-path serving"
+fi
 echo ""
 
 # --- Version consistency ---
@@ -405,7 +410,7 @@ if [ -n "$CORS_ORIGINS" ]; then
                     PASS=$((PASS + 1))
                 else
                     echo "  [FAIL] Parent origin $parent_origin is NOT in CORS_ORIGINS"
-                    echo "  [INFO] Frontend at $parent_domain/$PROJECT_NAME/dist/ will fail CORS on Firefox"
+                    echo "  [INFO] Frontend at $parent_domain/$PROJECT_NAME/ will fail CORS on Firefox"
                     echo "  [FIX] Add $parent_origin to CORS_ORIGINS in server/.env"
                     FAIL=$((FAIL + 1))
                 fi
@@ -455,14 +460,15 @@ USER_KEY=$(ladder_read_env_value USER_API_KEY "$SECRET_FILE" server/.env || true
 if [ -f "/etc/nginx/sites-available/${PROJECT_NAME}.${DOMAIN}.conf" ]; then
     echo "  [INFO] Subdomain: ${PROJECT_NAME}.${DOMAIN}"
     echo ""
+    # Key rides in the #fragment — never reaches nginx/server logs
     echo "    Admin:"
-    echo "      https://$DOMAIN/$PROJECT_NAME/dist/?config=1&server=https://${PROJECT_NAME}.${DOMAIN}&key=$ADMIN_KEY"
+    echo "      https://$DOMAIN/$PROJECT_NAME/#key=$ADMIN_KEY"
     echo ""
     echo "    User:"
-    echo "      https://$DOMAIN/$PROJECT_NAME/dist/?config=1&server=https://${PROJECT_NAME}.${DOMAIN}&key=$USER_KEY"
+    echo "      https://$DOMAIN/$PROJECT_NAME/#key=$USER_KEY"
     echo ""
      echo "    View:"
-    echo "      https://$DOMAIN/$PROJECT_NAME/dist/"
+    echo "      https://$DOMAIN/$PROJECT_NAME/"
     echo ""
 else
     echo "  [FAIL] No config found in /etc/nginx/sites-available/${PROJECT_NAME}.${DOMAIN}.conf - cannot generate config strings"
@@ -475,7 +481,7 @@ echo "18. Quick Access"
 if [ -f "/etc/nginx/sites-available/${PROJECT_NAME}.${DOMAIN}.conf" ]; then
     proj_domain="${PROJECT_NAME}.${DOMAIN}"
     echo "  Admin URL:"
-    echo "    https://$DOMAIN/$PROJECT_NAME/dist/?config=1&server=https://${proj_domain}&key=$ADMIN_KEY"
+    echo "    https://$DOMAIN/$PROJECT_NAME/#key=$ADMIN_KEY"
     echo ""
     echo "  Watch server logs:"
     echo "    sudo journalctl -u $PROJECT_NAME -f"

@@ -18,6 +18,7 @@ import {
  
   History,
   Settings as SettingsIcon,
+  KeyRound,
   RefreshCw,
   AlertTriangle,
   Shield,
@@ -40,6 +41,7 @@ interface MenuBarProps {
   onToggleAdmin?: () => void;
   onSetZoom?: (level: "50%" | "70%" | "100%" | "140%" | "200%") => void;
   onOpenSettings?: () => void;
+  onOpenApiKey?: () => void;
   onAddPlayer?: () => void;
   onBulkPaste?: () => void;
   onEnterGames?: () => void;
@@ -83,6 +85,7 @@ export default function MenuBar({
   onToggleAdmin,
   onSetZoom,
   onOpenSettings,
+  onOpenApiKey,
   onAddPlayer,
   onBulkPaste,
   onEnterGames,
@@ -399,6 +402,17 @@ export default function MenuBar({
       dataMenuItem: "Settings",
       tooltip: tt("Open settings dialog (K-factor, debug level, server config)"),
     },
+    ...(onOpenApiKey ? [{
+      icon: <KeyRound size={16} />,
+      label: "API Key…",
+      onClick: () => {
+        debugClick("API Key Dialog");
+        onOpenApiKey();
+        closeAllMenus();
+      },
+      dataMenuItem: "API Key",
+      tooltip: tt("View, replace, or remove the API key that grants user/admin access"),
+    } as MenuItem] : []),
   ];
 
   // tooltip.md: [Menu Bar] View Menu Items
@@ -676,7 +690,8 @@ export default function MenuBar({
             )}
             {!writePermission && (
               <span
-                title="View-only mode: no write permission. Configure an API key in Settings to enable editing."
+                title="View-only mode: no write permission. Click to enter an API key for user/admin access."
+                onClick={() => onOpenApiKey?.()}
                 style={{
                   marginLeft: getScaledGap(zoomLevel, 0.5),
                   padding: getScaledPadding(zoomLevel, 0.25, 0.5),
@@ -685,6 +700,7 @@ export default function MenuBar({
                   borderRadius: '0.25rem',
                   fontSize: getFontSize(zoomLevel),
                   fontWeight: '600',
+                  cursor: onOpenApiKey ? 'pointer' : 'default',
                 }}
               >
                 VIEW-ONLY

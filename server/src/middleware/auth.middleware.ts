@@ -104,6 +104,50 @@ export function hasValidKey(req: Request): boolean {
   return false;
 }
 
+/**
+ * Classify a presented key by role. Returns null when the key is absent or
+ * matches no configured key. All key-to-role identification goes through
+ * this timing-safe path.
+ */
+export function classifyApiKey(apiKey?: string): 'admin' | 'user' | null {
+  if (!apiKey) return null;
+  if (getAdminKey() && timingSafeCompare(apiKey, getAdminKey())) return 'admin';
+  if (getUserKey() && timingSafeCompare(apiKey, getUserKey())) return 'user';
+  return null;
+}
+
+/**
+ * Handler for GET /api/auth/verify — the client's API-key dialog uses this
+ * instead of pulling a full dataset just to check a key.
+ * Same status contract as hiker's verify endpoint (403 = the server process
+ * has no keys configured at all, 401 = key missing/wrong) plus a role
+ * identification, since bughouse distinguishes user and admin keys.
+ * Lives here (not inline in index.ts) so it is unit-testable without booting
+ * the app. Rate limiting comes from the general apiLimiter on /api/*.
+ */
+export function verifyApiKeyHandler(req: Request, res: Response): void {
+  if (!getAdminKey() && !getUserKey()) {
+    console.warn(`[AUTH_VERIFY] 403 - No API keys configured | IP: ${req.ip}`);
+    res.status(403).json({
+      success: false,
+      error: { message: 'No API keys configured on server' },
+    });
+    return;
+  }
+
+  const role = classifyApiKey(req.headers['x-api-key'] as string | undefined);
+  if (!role) {
+    console.warn(`[AUTH_VERIFY] 401 - Missing or invalid API key | IP: ${req.ip}`);
+    res.status(401).json({
+      success: false,
+      error: { message: 'Valid API key required' },
+    });
+    return;
+  }
+
+  res.json({ success: true, data: { role } });
+}
+
 // Middleware to verify admin API key using timing-safe comparison
 export function requireAdminKey(
   req: Request,

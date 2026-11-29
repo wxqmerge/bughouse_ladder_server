@@ -1,6 +1,23 @@
 import { loadUserSettings, saveLastWorkingConfig, getUserSettingsKey } from '../services/userSettingsStorage';
 import { gatedFetch } from './requestGate';
 
+/**
+ * Extract the ladder project name from a URL path. Supports the root-served
+ * form (/<name>/ — hiker-style publish without a /dist/ hop) as well as the
+ * legacy /<name>/dist/ form.
+ *
+ * Root-form names must contain "ladder" (the convention deploy/update-all.sh
+ * already relies on), so unrelated paths on shared parent hosts (a travel app
+ * living at /travel/ on the same box) are never mistaken for a ladder app.
+ * The legacy /dist/ form stays permissive to keep existing deployments
+ * auto-detecting exactly as before.
+ */
+export function extractProjectNameFromPath(pathname: string): string | null {
+  const rootMatch = pathname.match(/^\/([a-z0-9][a-z0-9-]*ladder[a-z0-9-]*)(?:\/index\.html)?\/?$/);
+  if (rootMatch) return rootMatch[1];
+  const legacyMatch = pathname.match(/^\/([^/]+)\/dist(?:\/.*)?$/);
+  return legacyMatch ? legacyMatch[1] : null;
+}
 
 // Connection state tracking
 let connectionState: {
@@ -152,7 +169,7 @@ console.debug('[mode.ts] Stored server URL unreachable, clearing and re-running 
   // No server configured - try same-origin auto-detection
    let autoDetectedUrl: string | null = null;
    const pathname = window.location.pathname;
-   const subdomainMatch = pathname.match(/^\/([^/]+)\/dist(?:\/.*)?$/);
+   const subdomainMatch = extractProjectNameFromPath(pathname);
    const origin = window.location.origin;
 console.debug('[mode.ts] Auto-detect: origin=', origin, 'subdomainPath=', !!subdomainMatch);
 
@@ -203,10 +220,9 @@ console.debug('[mode.ts] Same-origin detection threw error:', (e as Error).messa
      try {
        const hostname = window.location.hostname;
 
-       // Extract project name from path (e.g., /my-project/dist/ → my-project)
-       const match = pathname.match(/^\/([^/]+)\/dist(?:\/.*)?$/);
-       if (match) {
-         const projectName = match[1];
+        // Extract project name from path (e.g., /my-project/dist/ or root-served /my-ladder/)
+        const projectName = extractProjectNameFromPath(pathname);
+        if (projectName) {
          const candidateUrl = `https://${projectName}.${hostname}`;
 console.debug('[mode.ts] Subdomain candidate from path:', projectName, '→', candidateUrl);
 
@@ -260,7 +276,7 @@ console.debug('[mode.ts] Subdomain detection FAILED: apiOk=', apiOk, 'apiStatus=
 console.debug('[mode.ts] Subdomain /health check failed');
          }
        } else {
-console.debug('[mode.ts] No project name found in path:', pathname, '(expected /{project-name}/dist/)');
+console.debug('[mode.ts] No project name found in path:', pathname, '(expected /<name>/ or /<name>/dist/)');
        }
      } catch (e) {
 console.debug('[mode.ts] Subdomain detection threw error:', (e as Error).message);

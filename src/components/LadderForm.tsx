@@ -25,7 +25,7 @@ import MobileMenu from "./MobileMenu";
 import { Menu as MenuIcon, Server } from "lucide-react";
 import { shouldLog, debugClick, debugInput } from "../utils/debug";
 import { useTooltips } from "../hooks/useTooltips";
-import { getVersionString, isServerDownMode, getProgramMode, testServerConnection, isValidServerUrl } from "../utils/mode";
+import { getVersionString, isServerDownMode, getProgramMode, testServerConnection, isValidServerUrl, extractProjectNameFromPath } from "../utils/mode";
 import { log } from "../utils/log";
 import { gatedFetch, apiKeyHeaders } from "../utils/requestGate";
 import { fetchHealth } from "../utils/healthCheck";
@@ -79,6 +79,7 @@ import {
   setZoomLevel as setZoomLevelStorage,
 } from "../services/storageService";
 import RestoreBackupDialog from "./RestoreBackupDialog";
+import ApiKeyDialog from "./ApiKeyDialog";
 import PreviewDialog from "./PreviewDialog";
 import DeleteHiddenPlayerDialog from "./DeleteHiddenPlayerDialog";
 import "../css/index.css";
@@ -356,6 +357,7 @@ export default function LadderForm({
   const [addPlayerSuggestedRank, setAddPlayerSuggestedRank] = useState<number | undefined>(undefined);
   const [showBulkPasteDialog, setShowBulkPasteDialog] = useState(false);
   const [showRestoreBackupDialog, setShowRestoreBackupDialog] = useState(false);
+  const [showApiKeyDialog, setShowApiKeyDialog] = useState(false);
   const [showPrintLabelsDialog, setShowPrintLabelsDialog] = useState(false);
   const [printLabelsConfig, setPrintLabelsConfig] = useState<PrintLabelsConfig | null>(null);
   const [printLabelsDefault, setPrintLabelsDefault] = useState<{ labelsPerPage: 20 | 30 }>({ labelsPerPage: 20 });
@@ -531,9 +533,9 @@ export default function LadderForm({
       // Priority 2: Synchronous subdomain detection from pathname (no fetch needed)
       const pathname = window.location.pathname;
       const hostname = window.location.hostname;
-      const subdomainMatch = pathname.match(/^\/([^/]+)\/dist(?:\/.*)?$/);
+      const subdomainMatch = extractProjectNameFromPath(pathname);
       if (subdomainMatch) {
-        const projectName = subdomainMatch[1];
+        const projectName = subdomainMatch;
         const candidateUrl = `https://${projectName}.${hostname}`;
         const normalized = normalizeServerUrl(candidateUrl);
         if (normalized && isValidServerUrl(normalized)) {
@@ -5647,6 +5649,7 @@ onCheckErrors={() => checkAllLaddersErrors()}
           onToggleAdmin={handleToggleAdmin}
           onSetZoom={handleSetZoom}
           onOpenSettings={() => setShowSettings?.(true)}
+          onOpenApiKey={() => setShowApiKeyDialog(true)}
           onAddPlayer={handleAddPlayer}
           onBulkPaste={handleBulkPaste}
           onEnterGames={handleEnterGamesMenu}
@@ -7175,6 +7178,11 @@ debugLevel={debugLevel}
           onRestore={handleRestoreBackup}
           ladderFile={dataService.getMiniGameFile() || 'ladder.tab'}
         />
+      )}
+
+      {/* Quick API-key dialog (view/user/admin elevation) */}
+      {showApiKeyDialog && (
+        <ApiKeyDialog onClose={() => setShowApiKeyDialog(false)} />
       )}
 
       {/* Print Labels Dialog */}

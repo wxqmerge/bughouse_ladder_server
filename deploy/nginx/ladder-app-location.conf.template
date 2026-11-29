@@ -1,0 +1,87 @@
+# =============================================================================
+# ladder-app-location.conf.template — hiker-style root-path serving
+#
+# Serves each ladder at https://<parent-domain>/<instance>/ with NO /dist/
+# hop. deploy/update.sh (step 6b) copies dist/index.html to <repo>/published.html
+# after every frontend build; nginx serves ONLY that published copy for the
+# app, while explicit deny regexes keep the rest of the repo checkout (which
+# is the web root) unreachable.
+#
+# Deployment: copy the per-instance block below into
+#   /etc/nginx/snippets/<instance>-ladder-locations.conf
+# and include it inside every HTTPS server block of the PARENT-site config
+# (the one whose root is /var/www/html), then `sudo nginx -t && reload`.
+# Keep the existing /<instance>/api/ + /<instance>/ladder/events proxy blocks —
+# their longer prefixes (or regexes) still win over the /<instance>/ prefix.
+#
+# CSP: the singlefile bundle uses inline <script>, so the CSP applied to these
+# responses MUST include 'unsafe-inline' in script-src (the box's parent-site
+# config already does). Without it the page renders blank — a blocked inline
+# script is visible only in the browser console.
+#
+# Old /dist/ URLs 301 to the root URL, and ?key=… query params survive the
+# redirect ($is_args$args) so old bookmarks keep working; new bookmarks
+# (deploy/create_html.sh, deploy/admin-urls.sh) use #key= fragment URLs,
+# which never reach nginx logs at all.
+# =============================================================================
+
+# --- bughouse-ladder ---
+location = /bughouse-ladder            { return 301 /bughouse-ladder/; }
+location = /bughouse-ladder/dist       { return 301 /bughouse-ladder/; }
+location = /bughouse-ladder/dist/      { return 301 /bughouse-ladder/$is_args$args; }
+location = /bughouse-ladder/dist/index.html { return 301 /bughouse-ladder/$is_args$args; }
+location = /bughouse-ladder/index.html { return 301 /bughouse-ladder/$is_args$args; }
+location /bughouse-ladder/ {
+    root /var/www/html;
+    index published.html;
+    try_files $uri $uri/ /bughouse-ladder/published.html;
+}
+location ~ ^/bughouse-ladder/\. { return 403; }   # .env / .git / dotfiles
+location ~ ^/bughouse-ladder/(server|deploy|src|shared|scripts|node_modules|data|dist|coverage|test-results)(/|$) { return 403; }
+
+# --- dc-dojo-ladder ---
+location = /dc-dojo-ladder            { return 301 /dc-dojo-ladder/; }
+location = /dc-dojo-ladder/dist       { return 301 /dc-dojo-ladder/; }
+location = /dc-dojo-ladder/dist/      { return 301 /dc-dojo-ladder/$is_args$args; }
+location = /dc-dojo-ladder/dist/index.html { return 301 /dc-dojo-ladder/$is_args$args; }
+location = /dc-dojo-ladder/index.html { return 301 /dc-dojo-ladder/$is_args$args; }
+location /dc-dojo-ladder/ {
+    root /var/www/html;
+    index published.html;
+    try_files $uri $uri/ /dc-dojo-ladder/published.html;
+}
+location ~ ^/dc-dojo-ladder/\. { return 403; }
+location ~ ^/dc-dojo-ladder/(server|deploy|src|shared|scripts|node_modules|data|dist|coverage|test-results)(/|$) { return 403; }
+
+# --- dev-ladder (dev.omen.com parent vhost) ---
+location = /dev-ladder            { return 301 /dev-ladder/; }
+location = /dev-ladder/dist       { return 301 /dev-ladder/; }
+location = /dev-ladder/dist/      { return 301 /dev-ladder/$is_args$args; }
+location = /dev-ladder/dist/index.html { return 301 /dev-ladder/$is_args$args; }
+location = /dev-ladder/index.html { return 301 /dev-ladder/$is_args$args; }
+location /dev-ladder/ {
+    root /var/www/html;
+    index published.html;
+    try_files $uri $uri/ /dev-ladder/published.html;
+}
+location ~ ^/dev-ladder/\. { return 403; }
+location ~ ^/dev-ladder/(server|deploy|src|shared|scripts|node_modules|data|dist|coverage|test-results)(/|$) { return 403; }
+
+# --- round-robin-ladder (dev.omen.com parent vhost) ---
+location = /round-robin-ladder            { return 301 /round-robin-ladder/; }
+location = /round-robin-ladder/dist       { return 301 /round-robin-ladder/; }
+location = /round-robin-ladder/dist/      { return 301 /round-robin-ladder/$is_args$args; }
+location = /round-robin-ladder/dist/index.html { return 301 /round-robin-ladder/$is_args$args; }
+location = /round-robin-ladder/index.html { return 301 /round-robin-ladder/$is_args$args; }
+location /round-robin-ladder/ {
+    root /var/www/html;
+    index published.html;
+    try_files $uri $uri/ /round-robin-ladder/published.html;
+}
+location ~ ^/round-robin-ladder/\. { return 403; }
+location ~ ^/round-robin-ladder/(server|deploy|src|shared|scripts|node_modules|data|dist|coverage|test-results)(/|$) { return 403; }
+
+# NOTE: purely-proxy subdomain instances (proxy_pass to the Express port for
+# every route) need nothing here — server/src/index.ts already serves the SPA
+# from dist/ for every non-API route (no /dist/ in their URLs today or after
+# this change).

@@ -68,12 +68,14 @@ When no manual server config exists, the app auto-detects from `window.location.
 2. Responds → SERVER mode; fails → LOCAL mode (localStorage only)
 
 ### Frontend URL-Based Configuration
-- `?config=1&server=URL&key=KEY`: Connect to server with API key.
+- `#key=KEY` (preferred): connect to current origin with key — fragment never reaches server logs.
+- `#config=1&server=URL&key=KEY`: connect to server with API key (fragment form preferred; legacy `?config=1&...` query form still works but the key lands in server logs).
 - `?config=2`: Reset to LOCAL mode.
 - `?config=3&file=URL`: Load remote `.tab`/`.xls` file.
 - `?config=4`: Clear all game results, keep player data intact (confirm dialog, works in both LOCAL and SERVER mode).
-- URL params are cleared via `history.replaceState` after applying.
+- URL params are cleared via `history.replaceState` after applying (including the fragment).
 - `.tab`, `.xls`, or `.txt` files can be dropped on the splash screen to load locally.
+- No key = **view-only**; the menu-bar "API Key…" item (or the VIEW-ONLY badge) opens `ApiKeyDialog`, which verifies keys against `/api/auth/verify` before storing. Stored keys expire after 14 days (`API_KEY_TTL_MS`).
 
 ## Configuration
 
@@ -85,6 +87,7 @@ When no manual server config exists, the app auto-detects from `window.location.
 - `ADMIN_API_KEY` protects `/api/admin/*`. `USER_API_KEY` protects write operations (PUT/DELETE on ladder, POST on games).
 
 ## Gotchas
+- **Frontend is served at `/<instance>/` (no `/dist/`):** `update.sh` step 6b copies the built `dist/index.html` to gitignored `published.html` at the repo root; nginx location blocks live in `deploy/nginx/ladder-app-location.conf.template` (includes repo-tree deny rules + old-`/dist/` 301s). CSP for these responses MUST include `script-src 'unsafe-inline'` (singlefile bundle) or the page is blank.
 - **Server build order matters:** Always use `npm run build` in `server/`, never `tsc` alone.
 - **Frontend build also compiles shared:** `npm run build` runs `compile-shared.js` first. Don't skip it.
 - **`ladder.tab` is gitignored:** You must create or import data to test server-side features.

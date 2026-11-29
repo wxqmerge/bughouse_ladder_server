@@ -99,10 +99,12 @@ for dir in "$BASE"/*/; do
         continue
     fi
 
-    # Build URLs (server auto-detected from window.location.origin)
-    ADMIN_URL="https://${parent_domain}/${name}/dist/?key=${ADMIN_KEY}"
-    USER_URL="https://${parent_domain}/${name}/dist/?key=${USER_KEY}"
-    VIEW_URL="https://${parent_domain}/${name}/dist/"
+    # Build URLs (server auto-detected from window.location.origin).
+    # Root-served (no /dist/); the key rides in the #fragment so it is never
+    # sent to nginx/the server — the app stores it after /api/auth/verify.
+    ADMIN_URL="https://${parent_domain}/${name}/#key=${ADMIN_KEY}"
+    USER_URL="https://${parent_domain}/${name}/#key=${USER_KEY}"
+    VIEW_URL="https://${parent_domain}/${name}/"
 
     # Collect bookmarks by type
     echo "        <DT><A HREF=\"$ADMIN_URL\" ADD_DATE=\"$TS\">Admin ($name)</A>" >> "$ADMIN_TMP"

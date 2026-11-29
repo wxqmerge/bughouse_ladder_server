@@ -42,7 +42,7 @@ import { initializeDefaultLadder } from './services/dataService.js';
 
 import { getWriteHealth } from './services/dataService.js';
 import { addSSEClient, getSSEClientCount, startHeartbeat } from './services/sseService.js';
-import { hasValidKey } from './middleware/auth.middleware.js';
+import { hasValidKey, verifyApiKeyHandler } from './middleware/auth.middleware.js';
 
 // Exported for the CORS integration test (server/test/cors.integration.test.ts)
 export const app: Application = express();
@@ -246,6 +246,11 @@ app.get('/health', (req: Request, res: Response) => {
     },
   });
 });
+
+// Key verification for the client's API-key dialog (hiker-style endpoint;
+// 403 = no keys configured on the process, 401 = missing/wrong key,
+// 200 = { data: { role } }). Covered by the general apiLimiter on /api/*.
+app.get('/api/auth/verify', verifyApiKeyHandler);
 
 // SSE endpoint for real-time data updates (metadata-only payloads).
 // Per-IP connect limit + global connection cap (see sseService) so the
