@@ -51,13 +51,61 @@ router.get('/', async (_req: Request, res: Response): Promise<void> => {
   }
 });
 
+// Shape check for POST bodies (audit S1): stored layouts are served to every
+// client on the public GET, so nothing unvalidated may be persisted.
+// Returns an error message, or null when the layout is acceptable.
+function validateLayout(data: unknown): string | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return 'A layout object is required';
+  const layout = data as Record<string, unknown>;
+  if (typeof layout.name !== 'string' || layout.name.length === 0 || layout.name.length > 100 || /[\u0000-\u001f\u007f]/.test(layout.name)) {
+    return 'layout.name must be a string (1-100 chars, no control characters)';
+  }
+  if (layout.labelsPerPage !== 20 && layout.labelsPerPage !== 30) {
+    return 'layout.labelsPerPage must be 20 or 30';
+  }
+  const fields = layout.fields;
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
+    return 'layout.fields must be an object of field layouts';
+  }
+  const keys = Object.keys(fields as Record<string, unknown>);
+  if (keys.length > 50) return 'layout.fields must contain at most 50 entries';
+  if (typeof layout.marginTop !== 'number' || !Number.isFinite(layout.marginTop)) return 'layout.marginTop must be a finite number';
+  if (typeof layout.marginBottom !== 'number' || !Number.isFinite(layout.marginBottom)) return 'layout.marginBottom must be a finite number';
+  const offsets = layout.columnOffsets;
+  if (!Array.isArray(offsets) || offsets.length > 20 || !offsets.every(v => typeof v === 'number' && Number.isFinite(v))) {
+    return 'layout.columnOffsets must be an array of at most 20 finite numbers';
+  }
+  const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+  for (const key of keys) {
+    if (key.length > 60 || /[\u0000-\u001f\u007f]/.test(key)) {
+      return 'layout.fields keys must be short plain strings';
+    }
+    const f = (fields as Record<string, unknown>)[key] as Record<string, unknown> | null;
+    if (!f || typeof f !== 'object' || !num(f.x) || !num(f.y) || !num(f.fontSize) || (f.fontSize as number) < 1 || (f.fontSize as number) > 200) {
+      return `layout.fields["${key}"] requires finite numeric x, y and fontSize (1-200)`;
+    }
+  }
+  return null;
+}
+
 // Create or update layout
 router.post('/', requireUserKey, async (req: Request, res: Response): Promise<void> => {
   try {
-    const layout: PrintLabelLayout = req.body;
-    if (!layout?.name || !layout?.fields || layout.labelsPerPage !== 20 && layout.labelsPerPage !== 30) {
-      res.status(400).json({ success: false, error: { message: 'Invalid layout data' } });
+    const layoutError = validateLayout(req.body);
+    if (layoutError) {
+      res.status(400).json({ success: false, error: { message: layoutError } });
       return;
+    }
+    const layout: PrintLabelLayout = req.body;
+
+    // Bounded store (audit S1): cap layout count for new names
+    const preexisting = (await readLayouts()).some(l => l.name === layout.name && l.labelsPerPage === layout.labelsPerPage);
+    if (!preexisting) {
+      const count = (await readLayouts()).length;
+      if (count >= 100) {
+        res.status(400).json({ success: false, error: { message: 'Layout limit reached (100) — delete unused layouts first' } });
+        return;
+      }
     }
 
     // Read-modify-write as one transaction so concurrent saves can't lose layouts

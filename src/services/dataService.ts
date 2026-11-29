@@ -303,7 +303,11 @@ class DataService {
   // hash always describes the same dataset as lastHashScope.
   private async fetchCurrentDataset(): Promise<PlayerData[]> {
     const url = this.currentMiniGameFile
-      ? `${this.getApiUrl()}/api/admin/tournament/read-mini-game?fileName=${encodeURIComponent(this.currentMiniGameFile)}`
+      // Public read route (same one LadderForm uses): the admin-only
+      // /tournament/read-mini-game 401s for USER-key clients, which made
+      // hash sync fail forever after viewing a mini-game (audit B2). A valid
+      // key via getAuthHeaders() still upgrades the PII-stripped view.
+      ? `${this.getApiUrl()}/api/ladder/mini-games/read?fileName=${encodeURIComponent(this.currentMiniGameFile)}`
       : `${this.getApiUrl()}/api/ladder`;
     const response = await gatedFetch(url, { headers: this.getAuthHeaders() });
     if (!response.ok) {
@@ -742,7 +746,9 @@ class DataService {
         player.gameResults = [...DEFAULT_GAME_RESULTS];
       }
       player.gameResults[round] = result;
-      player.num_games = (player.num_games || 0) + 1;
+      // num_games is derived — publicView strips it to 0 for keyless reads,
+      // so incrementing could write a wrong count into the .tab (audit B5).
+      player.num_games = (player.gameResults || []).filter(r => r !== null && r !== '').length;
       await this.apiRequest('/ladder/mini-games/write', { method: 'POST', body: { fileName: this.currentMiniGameFile, players } });
     } else {
       await this.apiRequest('/games/submit', { method: 'POST', body: { playerRank, round, result } });
@@ -762,7 +768,8 @@ class DataService {
               player.gameResults = [...DEFAULT_GAME_RESULTS];
             }
             player.gameResults[delta.round] = delta.result;
-            player.num_games = (player.num_games || 0) + 1;
+            // Derived count, same reason as submitGameApi (audit B5).
+            player.num_games = (player.gameResults || []).filter(r => r !== null && r !== '').length;
           }
         }
       }

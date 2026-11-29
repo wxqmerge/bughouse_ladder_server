@@ -7,7 +7,7 @@ import { StatusBanner } from "./components/StatusBanner";
 import { loadSampleData } from "./components/LadderForm";
 
 import { getNextTitle, processNewDayTransformations, isMiniGameTitle } from "../shared/utils/constants";
-import { DEFAULT_GAME_RESULTS, MINI_GAME_FILES } from "../shared/types";
+import { MINI_GAME_FILES } from "../shared/types";
 import { detectDuplicateRanks } from "../shared/utils/rankValidation";
 import { validatePlayersNamesOnly } from "../shared/utils/sanityCheck";
 import { downloadBlob } from "./utils/downloadBlob";
@@ -671,22 +671,11 @@ const [miniGamesHaveResults, setMiniGamesHaveResults] = useState(false);
           // Get local players for merge
           const localPlayers = await getPlayers();
           
-          // Simple merge: keep server as base, preserve local unconfirmed entries
-          const mergedPlayers = serverPlayers.map((sp: any) => {
-            const localPlayer = localPlayers.find((lp: any) => lp.rank === sp.rank);
-            if (localPlayer && localPlayer.gameResults) {
-              const mergedGameResults = [...(sp.gameResults || [...DEFAULT_GAME_RESULTS])];
-              for (let r = 0; r < 31; r++) {
-              const localResult = localPlayer.gameResults[r];
-                // Preserve local unconfirmed entries
-                if (localResult && localResult.trim() && !localResult.endsWith('_')) {
-                  mergedGameResults[r] = localResult;
-                }
-              }
-              return { ...sp, gameResults: mergedGameResults };
-            }
-            return sp;
-          });
+          // Shared reconnect merge: server base + local unconfirmed entries,
+          // with pending-delete cells suppressed (same algorithm as
+          // Push-to-Server — the old hand-rolled copy ignored the delete queue).
+          const pendingDeletes = getPendingDeletes();
+          const mergedPlayers = mergeServerWithLocal(serverPlayers, localPlayers, pendingDeletes);
           
           // Save merged data
           startBatch();
@@ -903,7 +892,9 @@ async function runPostImportSanityCheck(miniGameFile: string, serverUrl: string,
     if (clubResp.ok) clubPlayers = (await clubResp.json()).data?.players || [];
   } catch (_e) {}
   try {
-    const mgResp = await gatedFetch(`${serverUrl}/api/admin/tournament/read-mini-game?fileName=${encodeURIComponent(miniGameFile)}`, {
+    // Public read route with the key (admin route was deleted as a duplicate —
+    // keyless callers just get the PII-stripped view, which rank checks still work on)
+    const mgResp = await gatedFetch(`${serverUrl}/api/ladder/mini-games/read?fileName=${encodeURIComponent(miniGameFile)}`, {
       headers: apiKeyHeaders(apiKey),
     });
     if (mgResp.ok) mgPlayers = (await mgResp.json()).data?.players || [];

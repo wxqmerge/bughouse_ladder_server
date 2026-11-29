@@ -36,7 +36,7 @@ import {
 } from '../services/tournamentService.js';
 import { buildTrophyReportString } from '../../../shared/utils/trophyDebugReport.js';
 import { buildActivityReportData, formatActivityReportTSV } from '../../../shared/utils/activityReport.js';
-import { normalizeFileName, handleReadMiniGameFile } from '../utils/miniGameUtils.js';
+import { normalizeFileName } from '../utils/miniGameUtils.js';
 
 const router = Router();
 
@@ -71,6 +71,14 @@ router.post('/upload', upload.single('file'), asyncHandler(async (req: Request, 
 
       // Read uploaded file
       const content = await withTiming(`readFile(${req.file!.filename})`, () => fs.readFile(req.file!.path, 'utf-8'));
+
+      // Binary guard (audit S3): everything below is UTF-8 text handling — a
+      // real Excel .xls (OLE binary) reads as control-char garbage that
+      // override=true would write straight into ladder.tab. Reject it here.
+      const binaryNoise = (content.slice(0, 8192).match(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g) || []).length;
+      if (binaryNoise > 0) {
+        throw new AppError('Uploaded file is not plain text (binary .xls?). Re-export as tab-separated .tab/.txt from Excel.', 400);
+      }
 
       // Parse and validate
       const lines = content.split('\n').filter(line => line.trim());
@@ -272,42 +280,10 @@ router.post('/tournament/save-mini-game', asyncHandler(async (req: Request, res:
   }
 ));
 
-// Read mini-game file (for tournament mode - ladder form reads from mini-game file)
-router.get('/tournament/read-mini-game', asyncHandler(async (req: Request, res: Response): Promise<void> => {
-    const { fileName } = req.query;
-    const data = await handleReadMiniGameFile(typeof fileName === 'string' ? fileName : undefined);
-    res.json({ success: true, data });
-  }
-));
-
-// Write mini-game file (for tournament mode - ladder form writes to mini-game file)
-router.post('/tournament/write-mini-game', asyncHandler(async (req: Request, res: Response): Promise<void> => {
-    const { fileName, players } = req.body;
-    const normFileName = normalizeFileName(fileName);
-    
-    if (!normFileName) {
-      throw new AppError('Invalid mini-game file name', 400);
-    }
-
-    if (!players || !Array.isArray(players)) {
-      throw new AppError('Invalid players data', 400);
-    }
-
-    // Transaction: writeMiniGameFile may also update the club ladder file
-    await withFileLock(() => writeMiniGameFile(normFileName, {
-      header: [],
-      players,
-      rawLines: [],
-    }));
-
-    broadcastSSEEvent('miniGameWritten', { fileName: normFileName, type: 'miniGameWrite' });
-
-    res.json({
-      success: true,
-      data: { message: `Saved ${normFileName}` },
-    });
-  }
-));
+// (audit round 7, P3): the old /tournament/read-mini-game and
+// /tournament/write-mini-game routes were exact duplicates of the public
+// user-key endpoints GET/POST /api/ladder/mini-games/{read,write} (same
+// handleReadMiniGameFile / writeMiniGameFile transaction) with zero callers.
 
 // Copy players to new mini-game file
 router.post('/tournament/copy-players', asyncHandler(async (req: Request, res: Response): Promise<void> => {

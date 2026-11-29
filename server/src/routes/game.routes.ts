@@ -7,39 +7,14 @@ import { readLadderFile, writeLadderFile, withFileLock, PlayerData, withTiming }
 import { broadcastSSEEvent } from '../services/sseService.js';
 import { NUM_ROUNDS } from '../../../shared/utils/constants.js';
 import { DEFAULT_GAME_RESULTS } from '../../../shared/types/index.js';
-
-interface GameResult {
-  playerRank: number;
-  round: number;
-  result: string;
-}
+import { isValidGameResultInput, isValidResultFormat, type GameResultInput as GameResult } from '../utils/gameValidation.js';
 
 const router = Router();
-
-function isValidGameResult(obj: unknown): obj is GameResult {
-  if (!obj || typeof obj !== 'object') return false;
-  const g = obj as Record<string, unknown>;
-  return (
-    typeof g.playerRank === 'number' &&
-    typeof g.round === 'number' &&
-    typeof g.result === 'string'
-  );
-}
-
-function isValidDelta(obj: unknown): obj is { playerRank: number; round: number; result: string } {
-  return isValidGameResult(obj);
-}
-
-// Shared result-format check (POST / and POST /batch use the same rules)
-const VALID_RESULT_PATTERNS = [/^\d[LDW]\d(_)?$/, /^\d:\d[LDW][LDW]?\d:\d(_)?$/];
-function isValidResultFormat(result: string): boolean {
-  return VALID_RESULT_PATTERNS.some(re => re.test(result));
-}
 
 // Submit a single game result (requires user or admin API key)
 router.post('/', requireUserKey, writeLimiter, asyncHandler(async (req: Request, res: Response) => {
   const body = req.body as unknown;
-  if (!isValidGameResult(body)) {
+  if (!isValidGameResultInput(body)) {
     throw new AppError('Invalid game result: playerRank (number), round (number), result (string) required', 400);
   }
   const { playerRank, round, result } = body;
@@ -95,7 +70,7 @@ router.post('/batch', requireUserKey, writeLimiter, asyncHandler(async (req: Req
     throw new AppError('Invalid games data', 400);
   }
 
-  const invalidGames = games.map((g: unknown, i: number) => isValidGameResult(g) ? -1 : i).filter(i => i !== -1);
+  const invalidGames = games.map((g: unknown, i: number) => isValidGameResultInput(g) ? -1 : i).filter(i => i !== -1);
   if (invalidGames.length > 0) {
     throw new AppError(`Games at index(es) ${invalidGames.join(', ')} missing required fields`, 400);
   }

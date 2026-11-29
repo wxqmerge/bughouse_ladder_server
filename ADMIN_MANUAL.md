@@ -120,14 +120,12 @@ Uses a **two-phase hybrid algorithm**:
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/admin/upload` | Upload `.tab`/`.xls` |
+| `POST` | `/api/admin/upload` | Upload `.tab`/`.txt` (tab-separated text; binary `.xls` content is rejected) |
 | `GET` | `/api/admin/export` | Export as `.tab` |
 | `GET` | `/api/admin/backups` | List backups |
 | `POST` | `/api/admin/backups/restore/:filename` | Restore backup |
 | `DELETE` | `/api/admin/backups/:filename` | Delete backup |
 | `POST` | `/api/admin/tournament/save-mini-game` | Save mini-game |
-| `GET` | `/api/admin/tournament/read-mini-game` | Read mini-game |
-| `POST` | `/api/admin/tournament/write-mini-game` | Write mini-game |
 | `POST` | `/api/admin/tournament/copy-players` | Copy players to mini-game |
 | `GET` | `/api/admin/tournament/export` | Export tournament (ZIP) |
 | `GET` | `/api/admin/tournament/trophies` | Generate trophy report |

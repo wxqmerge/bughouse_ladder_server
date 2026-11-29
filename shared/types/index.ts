@@ -2,10 +2,11 @@
  * VB6 Bughouse Ladder - Shared Types
  */
 
-export type DeltaOperation = 
-  | { type: 'GAME_RESULT'; playerRank: number; round: number; result: string }
-  | { type: 'PLAYER_UPDATE'; player: PlayerData }
-  | { type: 'CLEAR_CELL'; playerRank: number; round: number };
+// The only delta ever produced (Enter Games cell edits). The server only
+// reads playerRank/round/result and ignores `type`; the field stays for
+// wire-format compatibility with older clients.
+export type DeltaOperation =
+  { type: 'GAME_RESULT'; playerRank: number; round: number; result: string };
 
 export interface PlayerData {
   rank: number;
@@ -26,8 +27,6 @@ export interface PlayerData {
 }
 
 export { DEFAULT_GAME_RESULTS } from '../constants.js';
-
-export type PlayersArray = Record<number, PlayerData>;
 
 export interface ValidationResult {
   hashValue: number;

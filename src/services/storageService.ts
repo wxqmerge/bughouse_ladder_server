@@ -187,6 +187,14 @@ export function addDelta(op: DeltaOperation): void {
     console.error('[STORAGE] Delta queue full (' + MAX_DELTA_QUEUE_SIZE + '). Dropping oldest entry. Server may be unreachable.');
     deltaQueue.shift();
   }
+  // A fresh entry for a cell supersedes a queued delete of the SAME cell:
+  // the DELETE resolves immediately server-side, so without this it could
+  // land after this delta and wipe it (audit B4).
+  const deleteKey = `${op.playerRank}:${op.round}`;
+  const deletes = new Set(getJsonArray<string>('ladder_pending_deletes'));
+  if (deletes.delete(deleteKey)) {
+    setJson('ladder_pending_deletes', [...deletes]);
+  }
   deltaQueue.push(op);
   persistDeltaQueue();
 }
@@ -206,6 +214,9 @@ const FAILURE_RETRY_MS = 60000;
 
 async function flushDeltas(): Promise<void> {
   if (deltaQueue.length === 0) return;
+  // LOCAL mode has no server to flush to — keep the queue intact (persisted)
+  // so edits typed while connected survive a SERVER→LOCAL switch (audit B3).
+  if (dataService.getMode() === DataServiceMode.LOCAL) return;
   if (deltaFlushFailures >= MAX_DELTA_FAILURES) {
     // Back off instead of disabling forever: retry once a minute so a
     // recovered server resumes flushing without a page reload
@@ -214,9 +225,11 @@ async function flushDeltas(): Promise<void> {
   }
   const batch = [...deltaQueue];
   try {
-    if (dataService.getMode() !== DataServiceMode.LOCAL) {
-      await dataService.submitDeltaBatch(batch);
-    }
+    // Ordering vs queued deletes (audit B4): a DELETE already in flight must
+    // land BEFORE the batch that re-populates the same cell, otherwise the
+    // delete arrives late and wipes the freshly typed result.
+    await deleteChain;
+    await dataService.submitDeltaBatch(batch);
     // Only drop the ops that were actually sent. A blanket `deltaQueue = []`
     // here would discard deltas typed during the network round-trip.
     const sent = new Set(batch);

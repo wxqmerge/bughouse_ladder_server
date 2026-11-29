@@ -52,6 +52,7 @@ import {
   markLocalChanges,
   clearLocalChangesFlag,
     clearPendingDeletes,
+  getPendingDeletes,
   addDelta,
   tryAcquireAdminLock,
   forceAcquireAdminLock,
@@ -2245,10 +2246,16 @@ const handleRandomResult = (setter: (value: string) => void) => {
 
                 // Merge: take player data from server, keep local nRatings, and merge
                 // gameResults cell-by-cell so local unconfirmed entries are not lost
+                const recalcPendingDeletes = getPendingDeletes();
                 mergePlayers = serverPlayers.map((sp: PlayerData) => {
                    const localPlayer = playersRef.current.find(lp => lp.rank === sp.rank);
                    const mergedResults = (sp.gameResults || [...DEFAULT_GAME_RESULTS]).map(
                      (serverCell: string | null, idx: number) => {
+                       // A queued cell delete outranks every carried value,
+                       // otherwise recalc resurrects it from the server copy
+                       if (recalcPendingDeletes.has(`${sp.rank}:${idx}`)) {
+                         return null;
+                       }
                        const localCell = localPlayer?.gameResults?.[idx];
                        // Merge priority: local unconfirmed > server confirmed > server default
                        if (localCell && localCell.trim() && !localCell.endsWith('_')) {

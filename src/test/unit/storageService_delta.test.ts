@@ -52,10 +52,18 @@ describe('storageService Delta Queue persistence', () => {
 
   it('persists deltas in queue order', () => {
     const op1: DeltaOperation = { type: 'GAME_RESULT', playerRank: 1, round: 5, result: 'W' };
-    const op2: DeltaOperation = { type: 'CLEAR_CELL', playerRank: 2, round: 3 };
+    const op2: DeltaOperation = { type: 'GAME_RESULT', playerRank: 2, round: 3, result: 'L' };
     addDelta(op1);
     addDelta(op2);
     expect(readPersistedQueue()).toEqual([op1, op2]);
+  });
+
+  it('cancels a queued pending delete for the same cell (audit B4)', () => {
+    const key = getKeyPrefix() + 'ladder_pending_deletes';
+    localStorage.setItem(key, JSON.stringify(['1:5', '2:3']));
+    addDelta({ type: 'GAME_RESULT', playerRank: 1, round: 5, result: 'W' });
+    // Only the other cell's delete survives; the re-entered cell's delete is dropped
+    expect(JSON.parse(localStorage.getItem(key) as string)).toEqual(['2:3']);
   });
 
   it('drops the oldest entry from persistence when the queue cap is exceeded', () => {

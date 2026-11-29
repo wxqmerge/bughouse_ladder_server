@@ -11,6 +11,7 @@ import { deduplicatePlayers } from '../../../shared/utils/dedupUtils.js';
 import { NUM_ROUNDS } from '../../../shared/utils/constants.js';
 import { DEFAULT_GAME_RESULTS } from '../../../shared/types/index.js';
 import { normalizeFileName, handleReadMiniGameFile } from '../utils/miniGameUtils.js';
+import { isValidGameResultInput, isValidResultFormat, firstInvalidPlayerRow } from '../utils/gameValidation.js';
 
 const router = Router();
 
@@ -188,15 +189,7 @@ function isValidPlayerData(obj: unknown): obj is PlayerData {
   );
 }
 
-function isValidDelta(obj: unknown): obj is { playerRank: number; round: number; result: string } {
-  if (!obj || typeof obj !== 'object') return false;
-  const d = obj as Record<string, unknown>;
-  return (
-    typeof d.playerRank === 'number' &&
-    typeof d.round === 'number' &&
-    typeof d.result === 'string'
-  );
-}
+// isValidDelta lives in utils/gameValidation (shared with game.routes)
 
 // Bulk update players (requires user or admin API key)
 router.put('/', requireUserKey, writeLimiter, asyncHandler(async (req: Request, res: Response) => {
@@ -304,7 +297,7 @@ router.post('/batch', requireUserKey, writeLimiter, asyncHandler(async (req: Req
     throw new AppError('Invalid deltas data', 400);
   }
 
-  const invalidDeltas = deltas.map((d, i) => isValidDelta(d) ? -1 : i).filter(i => i !== -1);
+  const invalidDeltas = deltas.map((d, i) => isValidGameResultInput(d) ? -1 : i).filter(i => i !== -1);
   if (invalidDeltas.length > 0) {
     throw new AppError(`Deltas at index(es) ${invalidDeltas.join(', ')} missing required fields`, 400);
   }
@@ -334,10 +327,11 @@ router.post('/batch', requireUserKey, writeLimiter, asyncHandler(async (req: Req
         results.push({ playerRank: delta.playerRank, error: 'Round out of range' });
         continue;
       }
-      // Content guard: cell values are short display strings — reject control
-      // chars (log forging / .tab corruption attempts) and oversized payloads.
-      if (delta.result.length > 64 || /[\u0000-\u001f\u007f]/.test(delta.result)) {
-        results.push({ playerRank: delta.playerRank, error: 'Invalid result content' });
+      // Same cell-format rules as the client's own validator (canonical
+      // shared parser, as used by /api/games). Previously this path accepted
+      // any string up to 64 chars.
+      if (!isValidResultFormat(delta.result)) {
+        results.push({ playerRank: delta.playerRank, error: 'Invalid result format' });
         continue;
       }
       while (player.gameResults.length <= delta.round) {
@@ -390,6 +384,13 @@ router.post('/mini-games/write', requireUserKey, writeLimiter, asyncHandler(asyn
 
   if (!players || !Array.isArray(players)) {
     throw new AppError('Invalid players data', 400);
+  }
+
+  // Row-shape guard (audit S2): rank/last/first + valid gameResults, so only
+  // well-formed rows reach the TSV writer.
+  const badRow = firstInvalidPlayerRow(players);
+  if (badRow !== -1) {
+    throw new AppError(`players[${badRow}] has an invalid shape (integer rank >= 1, lastName/firstName strings, gameResults null|string[])`, 400);
   }
 
   // Transaction: writeMiniGameFile may also update the club ladder file
