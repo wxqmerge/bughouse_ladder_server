@@ -266,7 +266,7 @@ The Bughouse Chess Ladder is a web application for managing Elo ratings in bugho
 - **Auth model:** Two-tier API keys.
   - `ADMIN_API_KEY` — protects `/api/admin/*` routes (tournament, admin lock, print layouts).
   - `USER_API_KEY` — protects write operations on ladder/games (PUT/DELETE/POST). Read operations are public.
-- **CORS:** Configurable via `CORS_ORIGINS` env var (comma-separated); defaults to `*` (wildcard) when not set. The `.env.example` file sets `http://localhost:5173` for local development.
+- **CORS:** Configured via `CORS_ORIGINS` env var (comma-separated, full origins like `https://your-domain.com`). Entries are validated at startup (scheme required, no path, no `*` mixed into a list) and invalid configs abort boot with a clear error. Wildcard (`*` or unset) is allowed outside production only — production refuses to start without an explicit allowlist. Requests never use credentials (auth is the `X-API-Key` header, no cookies); preflights are cached 24h. The `.env.example` file sets `http://localhost:5173` for local development.
 - **Rate limiting:** Three tiers:
   - `apiLimiter`: 5000 requests per 15 minutes for general API.
   - `adminLockLimiter`: 1200 requests per 60 seconds for admin lock (lenient, since clients poll every 10s).

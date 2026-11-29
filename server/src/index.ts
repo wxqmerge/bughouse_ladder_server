@@ -37,13 +37,18 @@ import { router as adminRouter } from './routes/admin.routes.js';
 import { router as adminLockRouter } from './routes/adminLock.routes.js';
 import { router as printLayoutsRouter } from './routes/printLayouts.routes.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { parseCorsConfig, type CorsConfig } from './middleware/corsConfig.js';
 import { initializeDefaultLadder } from './services/dataService.js';
 
 import { getWriteHealth } from './services/dataService.js';
 import { addSSEClient, getSSEClientCount, startHeartbeat } from './services/sseService.js';
 import { hasValidKey } from './middleware/auth.middleware.js';
 
-const app: Application = express();
+// Exported for the CORS integration test (server/test/cors.integration.test.ts)
+export const app: Application = express();
+// helmet strips X-Powered-By, but CORS preflights are answered (and ended)
+// before helmet runs — disable at the app level so 204s don't leak it either.
+app.disable('x-powered-by');
 
 const PORT = process.env.PORT || 3000;
 
@@ -135,18 +140,32 @@ const adminLockLimiter = rateLimit({
 });
 
 // CORS configuration - MUST come before rate limiting so error responses include CORS headers!
-// Get allowed origins from environment variable (comma-separated list)
-const corsOrigins = process.env.CORS_ORIGINS?.split(',').map(o => o.trim()).filter(o => o) || ['*'];
+// Origins come from CORS_ORIGINS (comma-separated). parseCorsConfig validates
+// every entry and refuses dangerous/silent-misconfig setups (wildcard in
+// production, '*' mixed into a list, schemeless entries) with a clear boot error.
+let corsConfig: CorsConfig;
+try {
+  corsConfig = parseCorsConfig(process.env.CORS_ORIGINS, process.env.NODE_ENV);
+} catch (err) {
+  console.error('[FATAL] Invalid CORS configuration:', (err as Error).message);
+  console.error('  Fix CORS_ORIGINS in server/.env and restart the service.');
+  process.exit(1);
+}
 
 console.log('[CORS] Configuration:');
-console.log('  - CORS_ORIGINS env var:', process.env.CORS_ORIGINS);
-console.log('  - Parsed origins:', corsOrigins);
+console.log('  - CORS_ORIGINS env var:', process.env.CORS_ORIGINS ?? '(not set → wildcard, development only)');
+console.log('  - Effective origins:', corsConfig.origins);
 
 app.use(cors({
-  origin: corsOrigins.length === 1 && corsOrigins[0] === '*' ? '*' : corsOrigins,
-  credentials: true,
+  origin: corsConfig.wildcard ? '*' : corsConfig.origins,
+  // Header-only auth (X-API-Key); no cookies/sessions exist anywhere, so
+  // credentialed cross-origin requests are neither supported nor wanted.
+  credentials: false,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'X-Debug-Level'],
+  // Every client request carries X-API-Key/X-Debug-Level, so cross-origin
+  // clients preflight everything; cache the preflights for a day (browser cap).
+  maxAge: 24 * 60 * 60,
 }));
 
 app.use('/api/admin-lock', adminLockLimiter); // Apply lenient limiter to admin-lock
@@ -160,7 +179,9 @@ app.use(helmet({
       scriptSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'"],
       imgSrc: ["'self'", 'data:', 'blob:'],
-      connectSrc: ["'self'", corsOrigins[0] && corsOrigins[0] !== '*' ? new URL(corsOrigins[0]).origin : "'self'"],
+      // connectSrc carries every configured cross-origin API origin ('self'
+      // covers the same-origin case). corsConfig.origins is already validated.
+      connectSrc: ["'self'", ...(corsConfig.wildcard ? [] : corsConfig.origins)],
       fontSrc: ["'self'"],
       objectSrc: ["'none'"],
       mediaSrc: ["'none'"],
@@ -294,7 +315,7 @@ async function startServer() {
       console.log('========================================\n');
       console.log(`✓ Server running on port ${PORT}`);
       console.log(`✓ Environment: ${process.env.NODE_ENV || 'development'}`);
-      console.log(`✓ CORS Origins: ${process.env.CORS_ORIGINS || '*'}`);
+      console.log(`✓ CORS Origins: ${corsConfig.origins.join(', ')}`);
       const adminKeySet = !!process.env.ADMIN_API_KEY;
       console.log(`✓ Admin API Key: ${adminKeySet ? 'Enabled' : '⚠️  NOT SET (endpoints unprotected)'}`);
       console.log(`✓ Rate Limit: 5000 req/15min (general API), 500 req/15min (writes), 120 SSE connects/15min/IP`);

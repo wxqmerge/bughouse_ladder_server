@@ -29,7 +29,9 @@ export function addSSEClient(res: Response): boolean {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  // NOTE: no Access-Control-Allow-Origin here — the global cors() middleware
+  // (configured from CORS_ORIGINS) already sets it for this route. A hard-set
+  // '*' used to override that allowlist and let any site stream events.
   res.write(':\n\n'); // Initial comment to keep connection open
   
   // Handle client disconnect

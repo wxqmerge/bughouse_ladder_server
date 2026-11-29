@@ -413,7 +413,7 @@ if [ -n "$CORS_ORIGINS" ]; then
         fi
     fi
 else
-    echo "  [WARN] CORS_ORIGINS not set in server/.env (defaults to '*')"
+    echo "  [WARN] CORS_ORIGINS not set in server/.env (server uses '*' — production would refuse to start)"
     WARN=$((WARN + 1))
 fi
 echo ""

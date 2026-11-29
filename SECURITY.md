@@ -86,7 +86,7 @@ ADMIN_API_KEY=my-shared-key
 
 ### 1. CORS Protection
 
-Only requests from configured origins are allowed. The `CORS_ORIGINS` env var is parsed and applied to the cors() middleware.
+Only requests from configured origins are allowed. The `CORS_ORIGINS` env var is parsed and applied to the cors() middleware. Entries are validated at startup (full `scheme://host` origins, no paths, no wildcard mixed into a list) and invalid configs abort boot with a descriptive error. The wildcard default applies outside production only — in production the server refuses to start unless `CORS_ORIGINS` lists explicit origins. CORS never enables credentials (auth is the `X-API-Key` header; no cookies/sessions exist), and the SSE stream respects the same allowlist.
 
 **Configuration:**
 ```env
