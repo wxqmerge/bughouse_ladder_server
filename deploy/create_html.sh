@@ -93,18 +93,26 @@ for dir in "$BASE"/*/; do
             break
         fi
     done
-    if [ -z "$proj_domain" ]; then
-        echo "  ✗ $name — no nginx config found, skipping"
+    if [ -z "$proj_domain" ] && [ -z "$LADDER_PUBLIC_DOMAIN" ]; then
+        echo "  ✗ $name — no nginx config found, skipping (or set LADDER_PUBLIC_DOMAIN)"
         SKIP=$((SKIP + 1))
         continue
     fi
 
-    # Build URLs (server auto-detected from window.location.origin).
-    # Root-served (no /dist/); the key rides in the #fragment so it is never
-    # sent to nginx/the server — the app stores it after /api/auth/verify.
-    ADMIN_URL="https://${parent_domain}/${name}/#key=${ADMIN_KEY}"
-    USER_URL="https://${parent_domain}/${name}/#key=${USER_KEY}"
-    VIEW_URL="https://${parent_domain}/${name}/"
+    # Public host for customer links: LADDER_PUBLIC_DOMAIN wins over the
+    # parent derived from the nginx server_name (which may still hold
+    # LAN-era domains, or no longer exist after a routing move).
+    public_domain="${LADDER_PUBLIC_DOMAIN:-$parent_domain}"
+
+    # Build URLs against /dist/ — the URL shape the Cloudflare-era nginx
+    # actually serves on this box (the root-served published.html blocks in
+    # deploy/nginx/ladder-app-location.conf.template are NOT installed; if
+    # they ever are, switch these back to root form). The key rides in the
+    # #fragment so it never reaches nginx logs; the app stores it with
+    # server = page origin, which the tunnel routes to the ladder's API.
+    ADMIN_URL="https://${public_domain}/${name}/dist/#key=${ADMIN_KEY}"
+    USER_URL="https://${public_domain}/${name}/dist/#key=${USER_KEY}"
+    VIEW_URL="https://${public_domain}/${name}/dist/"
 
     # Collect bookmarks by type
     echo "        <DT><A HREF=\"$ADMIN_URL\" ADD_DATE=\"$TS\">Admin ($name)</A>" >> "$ADMIN_TMP"

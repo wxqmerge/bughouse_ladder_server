@@ -40,18 +40,23 @@ for dir in "$BASE"/*/; do
             break
         fi
     done
-    if [ -z "$proj_domain" ]; then
-        echo "$name: NO NGINX CONFIG, skipping"
+    if [ -z "$proj_domain" ] && [ -z "$LADDER_PUBLIC_DOMAIN" ]; then
+        echo "$name: NO NGINX CONFIG, skipping (or set LADDER_PUBLIC_DOMAIN)"
         continue
     fi
+
+    # LADDER_PUBLIC_DOMAIN wins over the nginx-derived parent (see create_html.sh);
+    # /dist/ is the shape the Cloudflare-era nginx serves until the
+    # ladder-app-location.conf.template blocks are installed.
+    public_domain="${LADDER_PUBLIC_DOMAIN:-$parent_domain}"
 
     echo "--- $name ---"
     echo "  Domain: $proj_domain"
     echo ""
     echo "  Admin (key travels in the #fragment — never reaches the server):"
-    echo "    https://$parent_domain/$name/#key=$admin_key"
+    echo "    https://$public_domain/$name/dist/#key=$admin_key"
     echo ""
     echo "  View:"
-    echo "    https://$parent_domain/$name/"
+    echo "    https://$public_domain/$name/dist/"
     echo ""
 done
