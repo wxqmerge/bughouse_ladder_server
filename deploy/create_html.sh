@@ -110,16 +110,26 @@ for dir in "$BASE"/*/; do
     # they ever are, switch these back to root form). The key rides in the
     # #fragment so it never reaches nginx logs; the app stores it with
     # server = page origin, which the tunnel routes to the ladder's API.
-    ADMIN_URL="https://${public_domain}/${name}/dist/#key=${ADMIN_KEY}"
-    USER_URL="https://${public_domain}/${name}/dist/#key=${USER_KEY}"
-    VIEW_URL="https://${public_domain}/${name}/dist/"
+    # A missing key must never produce an empty "#key=" link — warn instead.
+    # (User key = the "can enter games" level: requireUserKey gates all
+    # ladder/game writes; admin additionally gates /api/admin/*.)
+    ADDED=0
+    if [ -n "$ADMIN_KEY" ]; then
+        echo "        <DT><A HREF=\"https://${public_domain}/${name}/dist/#key=${ADMIN_KEY}\" ADD_DATE=\"$TS\">Admin ($name)</A>" >> "$ADMIN_TMP"
+        ADDED=$((ADDED + 1))
+    else
+        echo "  ! $name — ADMIN_API_KEY not found (no Admin bookmark)"
+    fi
+    if [ -n "$USER_KEY" ]; then
+        echo "        <DT><A HREF=\"https://${public_domain}/${name}/dist/#key=${USER_KEY}\" ADD_DATE=\"$TS\">User ($name)</A>" >> "$USER_TMP"
+        ADDED=$((ADDED + 1))
+    else
+        echo "  ! $name — USER_API_KEY not found (no User bookmark — customers could not enter games)"
+    fi
+    echo "        <DT><A HREF=\"https://${public_domain}/${name}/dist/\" ADD_DATE=\"$TS\">View ($name)</A>" >> "$VIEW_TMP"
+    ADDED=$((ADDED + 1))
 
-    # Collect bookmarks by type
-    echo "        <DT><A HREF=\"$ADMIN_URL\" ADD_DATE=\"$TS\">Admin ($name)</A>" >> "$ADMIN_TMP"
-    echo "        <DT><A HREF=\"$USER_URL\" ADD_DATE=\"$TS\">User ($name)</A>" >> "$USER_TMP"
-    echo "        <DT><A HREF=\"$VIEW_URL\" ADD_DATE=\"$TS\">View ($name)</A>" >> "$VIEW_TMP"
-
-    echo "  ✓ $name — 3 bookmarks added"
+    echo "  ✓ $name — $ADDED bookmarks added"
     COUNT=$((COUNT + 1))
 done
 

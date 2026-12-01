@@ -20,10 +20,11 @@ for dir in "$BASE"/*/; do
     # Skip non-ladder directories (ladders always have "ladder" in name)
     echo "$name" | grep -qi "ladder" || continue
 
-    # Read admin key from protected key file or legacy .env
+    # Read admin + user keys from protected key file or legacy .env
     env_file="$dir/server/.env"
     secret_file="$(ladder_secret_file_for "$name")"
     admin_key=$(ladder_read_env_value ADMIN_API_KEY "$secret_file" "$env_file" || true)
+    user_key=$(ladder_read_env_value USER_API_KEY "$secret_file" "$env_file" || true)
 
     if [ -z "$admin_key" ]; then
         echo "$name: NO ADMIN KEY SET"
@@ -56,6 +57,14 @@ for dir in "$BASE"/*/; do
     echo "  Admin (key travels in the #fragment — never reaches the server):"
     echo "    https://$public_domain/$name/dist/#key=$admin_key"
     echo ""
+    if [ -n "$user_key" ]; then
+        echo "  User (game-entry level):"
+        echo "    https://$public_domain/$name/dist/#key=$user_key"
+        echo ""
+    else
+        echo "  User: USER_API_KEY not found — no user-level link"
+        echo ""
+    fi
     echo "  View:"
     echo "    https://$public_domain/$name/dist/"
     echo ""
