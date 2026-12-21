@@ -17,3 +17,14 @@ export const MINI_GAME_FILES: string[] = [
   'queen_game.tab',
   'bughouse.tab',
 ];
+
+/** Mini-game file names in ranking display order (bughouse always last). Single source of truth - re-exported by shared/types/index.ts. */
+export const MINI_GAME_DIFFICULTY_ORDER: string[] = [
+  'queen_game.tab',
+  'pawn_game.tab',
+  'kings_cross.tab',
+  'pillar_game.tab',
+  'bishop_game.tab',
+  'bg_game.tab',
+  'bughouse.tab',
+];

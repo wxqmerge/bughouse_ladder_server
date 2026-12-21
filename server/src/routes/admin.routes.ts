@@ -12,6 +12,7 @@ import { asyncHandler } from '../middleware/asyncHandler.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { readLadderFile, writeLadderFile, writeLadderFileRaw, ensureDataDirectory, generateTabContent, withFileLock, withTiming, getBackupList, restoreBackup, previewBackup, deleteBackup, isValidBackupName } from '../services/dataService.js';
 import { DEFAULT_GAME_RESULTS } from '../../../shared/types/index.js';
+import { sanitizePlayerUpdates } from '../playerFields.js';
 import { log, logError } from '../utils/logger.js';
 import { broadcastSSEEvent } from '../services/sseService.js';
 import { isTrophyReport, isValidLadderHeader } from '../../../shared/utils/trophyFileGuard.js';
@@ -566,7 +567,10 @@ router.put('/tournament/update-player-in-all', asyncHandler(async (req: Request,
       throw new AppError('rank, originalLastName, originalFirstName, and updates required', 400);
     }
 
-    await withFileLock(() => updatePlayerInAll(rank, originalLastName, originalFirstName, updates));
+    // Whitelist + type-check the updates - arbitrary fields must not reach the
+    // .tab files (e.g. gameResults is service-managed and never accepted here).
+    const safeUpdates = sanitizePlayerUpdates(updates);
+    await withFileLock(() => updatePlayerInAll(rank, originalLastName, originalFirstName, safeUpdates));
 
     // SSE is unauthenticated — metadata only, never identity fields or PII
     broadcastSSEEvent('playerUpdated', { type: 'playerUpdatedInAll', rank });

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { AlertTriangle, Check, Trash2, Loader2 } from "lucide-react";
 import { loadUserSettings } from "../services/userSettingsStorage";
 import { gatedFetch, apiKeyHeaders } from "../utils/requestGate";
-import { parseTabContent } from "../services/miniGameLocalStorage";
+import { parseTabContent } from "../../shared/utils/tabUtils";
 
 interface PlayerData {
   rank: number;

@@ -54,23 +54,18 @@ import { gatedFetch, apiKeyHeaders } from "./utils/requestGate";
 import { fetchHealth } from "./utils/healthCheck";
 import "./css/index.css";
 
-// Global status tracking
-let setStatusCallback: ((status: string | null) => void) | null = null;
-
-export function setAppStatus(status: string | null): void {
-  if (setStatusCallback) {
-    setStatusCallback(status);
-  }
-}
-
 function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [triggerWalkthrough, setTriggerWalkthrough] = useState(false);
   const [showMigrationDialog, setShowMigrationDialog] = useState(false);
   const [showReconnectDialog, setShowReconnectDialog] = useState(false);
-  // Track mode transitions properly to avoid false positives on initial load
-  const [initialDetectionDone, setInitialDetectionDone] = useState(false);
+  // Track mode transitions properly to avoid false positives on initial load.
+  // useRef, NOT useState: the onModeChange callback is registered once (init
+  // effect) and its closure would capture the initial `false` forever — every
+  // mode change would then take the "initial detection" early-return, making
+  // the reconnect dialog and the local→server refresh below unreachable.
+  const initialDetectionDone = useRef(false);
   const [lastKnownMode, setLastKnownMode] = useState<'local' | 'server_down' | 'server' | null>(null);
   // Show server-down blocking dialog on first load if server is unreachable
   const [showServerDownBlocking, setShowServerDownBlocking] = useState(false);
@@ -129,11 +124,9 @@ const [miniGamesHaveResults, setMiniGamesHaveResults] = useState(false);
       // Step 1: Determine mode and configure dataService
       const config = await determineMode();
       dataService.updateConfig(config);
-      // console.log('[App] DataService configured:', config.mode, config.serverUrl || '');
 
       // Step 2.5: Wire up miniGameStore for all modes (localStorage cache + local mini-game support)
       dataService.updateConfig({ miniGameStore });
-      // console.log('[App] Wired up miniGameStore');
 
       // Step 3: Initialize connection state from localStorage (now has fresh config)
       await initializeConnectionState();
@@ -145,7 +138,7 @@ const [miniGamesHaveResults, setMiniGamesHaveResults] = useState(false);
           setStatus(null);
 
           const mode = getProgramMode();
-          setInitialDetectionDone(true);
+          initialDetectionDone.current = true;
           setLastKnownMode(mode as 'local' | 'server_down' | 'server');
 
           // Show blocking dialog on first load if server is unreachable
@@ -157,7 +150,6 @@ const [miniGamesHaveResults, setMiniGamesHaveResults] = useState(false);
           // Start polling for data updates in server mode (every 5 seconds)
           if (mode !== 'local' && mode !== 'server_down') {
             // Hash init moved to LadderForm - it calls dataService.setHash() after fetching players
-            // console.log('[APP] Starting data polling (60 second interval)');
              dataService.startPolling();
             
             // Start SSE for real-time updates (polling remains as fallback)
@@ -262,9 +254,9 @@ const [miniGamesHaveResults, setMiniGamesHaveResults] = useState(false);
       onModeChange((newMode: string, oldMode: string) => {
         console.debug(`[MODE CHANGE] ${oldMode} -> ${newMode}`);
 
-        if (!initialDetectionDone) {
+        if (!initialDetectionDone.current) {
           setLastKnownMode(newMode as 'local' | 'server_down' | 'server');
-          setInitialDetectionDone(true);
+          initialDetectionDone.current = true;
           return;
         }
 
@@ -395,6 +387,12 @@ const [miniGamesHaveResults, setMiniGamesHaveResults] = useState(false);
   };
 
   const processNewDay = async (reRank: boolean) => {
+    // Defense in depth: triggerNewDay already guards; this also covers the
+    // direct fallback call. See triggerNewDay for the rationale.
+    if (dataService.getMiniGameFile()) {
+      alert('Exit the mini-game view before starting a New Day.');
+      return;
+    }
     try {
       const players = await getPlayers();
       if (players && players.length > 0) {
@@ -419,7 +417,15 @@ const [miniGamesHaveResults, setMiniGamesHaveResults] = useState(false);
 
         const finalPlayers = processNewDayTransformations(players, reRank);
 
-      await savePlayers(finalPlayers);
+      // waitForServer=true: the reload below would abort a fire-and-forget
+      // server sync, leaving the server on yesterday's data (and the
+      // reload's fetch-merge could then resurrect the cleared results).
+      // On failure, stay on the page so the user can retry.
+      const saveResult = await savePlayers(finalPlayers, true);
+      if (!saveResult.success) {
+        alert(`New Day data could not be saved to the server (${saveResult.error ?? 'unknown error'}). Staying on this page — check the connection and retry.`);
+        return;
+      }
       setProjectNameStorage(nextTitle);
       clearSettings();
       window.location.reload();
@@ -431,6 +437,14 @@ const [miniGamesHaveResults, setMiniGamesHaveResults] = useState(false);
 
   const triggerNewDay = (reRank: boolean) => {
     console.debug(`>>> [NEW DAY TRIGGERED] reRank=${reRank}`);
+    // Mini-game mode guard — BEFORE setPendingNewDay, so a blocked attempt
+    // can't leave the pending flag dangling to fire a surprise New Day on
+    // the next recalculate. In the mini-game view getPlayers() returns the
+    // tournament snapshot; New Day transformations belong to the club ladder.
+    if (dataService.getMiniGameFile()) {
+      alert('Exit the mini-game view before starting a New Day.');
+      return;
+    }
     // First, trigger recalculate ratings to check for errors
     if (recalculateRef.current) {
       // Set a flag indicating New Day is pending
@@ -652,6 +666,14 @@ const [miniGamesHaveResults, setMiniGamesHaveResults] = useState(false);
   // Handle pulling from server (merge with local changes)
   const handlePullFromServer = async () => {
     console.debug("[Reconnect] Pulling from server - merging with local changes");
+    // Mini-game mode guard: getPlayers() returns the MINI-GAME dataset here;
+    // merging it onto the club-ladder base would push mini-game cells and
+    // identities into the club ladder (save routing depends on mode). Exit
+    // the mini-game view first.
+    if (dataService.getMiniGameFile()) {
+      alert('Exit the mini-game view before pulling from the server.');
+      return;
+    }
     try {
       // Replay pending deletes first
       await replayPendingDeletes();
@@ -704,6 +726,12 @@ const [miniGamesHaveResults, setMiniGamesHaveResults] = useState(false);
   // Handle pushing to server (merge local changes with server)
   const handlePushToServer = async () => {
     console.debug("[Reconnect] Pushing to server - merging local changes");
+    // Mini-game mode guard: localPlayers would be the MINI-GAME dataset and
+    // mergedPlayers is PUT to /api/ladder — the CLUB ladder. Exit first.
+    if (dataService.getMiniGameFile()) {
+      alert('Exit the mini-game view before pushing to the server.');
+      return;
+    }
     try {
       // Replay pending deletes first
       await replayPendingDeletes();

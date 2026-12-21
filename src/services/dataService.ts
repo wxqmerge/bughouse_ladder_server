@@ -30,7 +30,7 @@ import {
   getPendingDeletes,
 } from './storageService';
 import { mergeServerSnapshot } from '../utils/mergeUtils';
-import { playersToTabContent } from './miniGameLocalStorage';
+import { playersToTabContent } from '../../shared/utils/tabUtils';
 import { loadUserSettings } from './userSettingsStorage';
 import { gatedFetch } from '../utils/requestGate';
 
@@ -541,36 +541,6 @@ class DataService {
     }
   }
 
-  async updatePlayer(player: PlayerData): Promise<void> {
-    if (this.config.mode === DataServiceMode.LOCAL) {
-      await this.updateLocalPlayer(player);
-    } else {
-      await this.updatePlayerApi(player);
-    }
-  }
-
-  async clearPlayerCell(playerRank: number, roundIndex: number): Promise<void> {
-    if (this.config.mode === DataServiceMode.LOCAL) {
-      await this.clearLocalCell(playerRank, roundIndex);
-    } else {
-      await this.clearCellApi(playerRank, roundIndex);
-    }
-  }
-
-  // ==================== GAME OPERATIONS ====================
-
-  async submitGameResult(
-    playerRank: number,
-    round: number,
-    result: string
-  ): Promise<void> {
-    if (this.config.mode === DataServiceMode.LOCAL) {
-      await this.submitLocalGame(playerRank, round, result);
-    } else {
-      await this.submitGameApi(playerRank, round, result);
-    }
-  }
-
   // ==================== LOCAL STORAGE IMPLEMENTATIONS ====================
 
   private async getLocalPlayers(): Promise<PlayerData[]> {
@@ -586,43 +556,6 @@ class DataService {
     }
   }
 
-  private async updateLocalPlayer(player: PlayerData): Promise<void> {
-    const players = await this.getLocalPlayers();
-    const index = players.findIndex(p => p.rank === player.rank);
-    if (index !== -1) {
-      players[index] = player;
-      this.saveLocalPlayers(players);
-    }
-  }
-
-  private async submitLocalGame(
-    playerRank: number,
-    round: number,
-    result: string
-  ): Promise<void> {
-    const players = await this.getLocalPlayers();
-    const player = players.find(p => p.rank === playerRank);
-    if (player) {
-      if (!player.gameResults) {
-        player.gameResults = [...DEFAULT_GAME_RESULTS];
-      }
-      player.gameResults[round] = result;
-      this.saveLocalPlayers(players);
-    }
-  }
-
-  private async clearLocalCell(playerRank: number, roundIndex: number): Promise<void> {
-    const players = await this.getLocalPlayers();
-    const player = players.find(p => p.rank === playerRank);
-    if (player) {
-      if (!player.gameResults) {
-        player.gameResults = [...DEFAULT_GAME_RESULTS];
-      }
-      player.gameResults[roundIndex] = null;
-      this.saveLocalPlayers(players);
-    }
-  }
-
   private async getLocalMiniGamePlayers(): Promise<PlayerData[]> {
     if (!this.currentMiniGameFile) return [];
     const store = this.getStore();
@@ -630,7 +563,14 @@ class DataService {
     return miniGameData?.players || [];
   }
 
-  private async saveLocalMiniGamePlayers(players: PlayerData[], notify: boolean = true): Promise<void> {
+  /**
+   * Save the current mini-game dataset to its local cache. Routes through
+   * the mini-game store so club-side identity changes propagate to
+   * ladder_players and the rows land in the per-file cache (mini_game_<file>)
+   * — serialized from PLAYERS, never from rawLines (see writeMiniGameFile).
+   * Public: storageService.savePlayers' mini-game branch uses it too.
+   */
+  async saveLocalMiniGamePlayers(players: PlayerData[], notify: boolean = true): Promise<void> {
     if (!this.currentMiniGameFile) return;
     const store = this.getStore();
     await store.writeMiniGameFile(this.currentMiniGameFile, {
@@ -720,42 +660,6 @@ class DataService {
     // SSE 'miniGameWritten' event triggers refresh
   }
 
-  private async updatePlayerApi(player: PlayerData): Promise<void> {
-    if (this.currentMiniGameFile) {
-      const players = await this.fetchMiniGamePlayers();
-      const playerIndex = players.findIndex(p => p.rank === player.rank);
-      if (playerIndex === -1) return;
-      players[playerIndex] = { ...players[playerIndex], ...player };
-      await this.apiRequest('/ladder/mini-games/write', { method: 'POST', body: { fileName: this.currentMiniGameFile, players } });
-    } else {
-      await this.apiRequest(`/ladder/${player.rank}`, { method: 'PUT', body: player });
-    }
-    // SSE 'playerUpdated'/'miniGameWritten' event triggers refresh
-  }
-
-  private async submitGameApi(
-    playerRank: number,
-    round: number,
-    result: string
-  ): Promise<void> {
-    if (this.currentMiniGameFile) {
-      const players = await this.fetchMiniGamePlayers();
-      const player = players.find(p => p.rank === playerRank);
-      if (!player) return;
-      if (!player.gameResults) {
-        player.gameResults = [...DEFAULT_GAME_RESULTS];
-      }
-      player.gameResults[round] = result;
-      // num_games is derived — publicView strips it to 0 for keyless reads,
-      // so incrementing could write a wrong count into the .tab (audit B5).
-      player.num_games = (player.gameResults || []).filter(r => r !== null && r !== '').length;
-      await this.apiRequest('/ladder/mini-games/write', { method: 'POST', body: { fileName: this.currentMiniGameFile, players } });
-    } else {
-      await this.apiRequest('/games/submit', { method: 'POST', body: { playerRank, round, result } });
-    }
-    // SSE 'gameSubmitted'/'miniGameWritten' event triggers refresh
-  }
-
   async submitDeltaBatch(deltas: DeltaOperation[]): Promise<void> {
     if (this.currentMiniGameFile) {
       const players = await this.fetchMiniGamePlayers();
@@ -768,7 +672,7 @@ class DataService {
               player.gameResults = [...DEFAULT_GAME_RESULTS];
             }
             player.gameResults[delta.round] = delta.result;
-            // Derived count, same reason as submitGameApi (audit B5).
+            // Derived count — num_games is re-derived, never incremented (audit B5).
             player.num_games = (player.gameResults || []).filter(r => r !== null && r !== '').length;
           }
         }
@@ -779,27 +683,6 @@ class DataService {
     } else {
       await this.apiRequest('/ladder/batch', { method: 'POST', body: { deltas } });
       // SSE 'deltasSubmitted' event triggers refresh
-    }
-  }
-
-  private async clearCellApi(playerRank: number, roundIndex: number): Promise<void> {
-    if (this.currentMiniGameFile) {
-      const players = await this.fetchMiniGamePlayers();
-      const player = players.find(p => p.rank === playerRank);
-      if (player && player.gameResults) {
-        player.gameResults[roundIndex] = null;
-      }
-      await this.apiRequest('/ladder/mini-games/write', { method: 'POST', body: { fileName: this.currentMiniGameFile, players } });
-    } else {
-      await this.apiRequest(`/ladder/${playerRank}/round/${roundIndex}`, { method: 'DELETE' });
-    }
-
-    // Also update localStorage cache
-    const players = await this.getLocalPlayers();
-    const player = players.find(p => p.rank === playerRank);
-    if (player && player.gameResults) {
-      player.gameResults[roundIndex] = null;
-      this.saveLocalPlayers(players, false); // SSE 'cellCleared' triggers refresh
     }
   }
 

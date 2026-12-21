@@ -376,6 +376,13 @@ export function startBatch(): void {
 }
 
 export async function endBatch(): Promise<void> {
+  // Guard against unbalanced calls: a negative count would make startBatch()
+  // skip buffer initialization (its === 0 check) and desync every later
+  // batch — the buffer would never commit or would commit stale data.
+  if (batchOperationCount <= 0) {
+    console.warn('[STORAGE] endBatch() called without a matching startBatch() — ignoring');
+    return;
+  }
   batchOperationCount--;
   if (batchOperationCount === 0 && batchBuffer !== null) {
     await commitBatchBuffer();
@@ -465,7 +472,13 @@ export async function savePlayers(players: PlayerData[], waitForServer = false, 
   const miniGameFile = dataService.getMiniGameFile();
   if (miniGameFile) {
     if (shouldLog(5)) console.debug('[SAVE] Mini-game mode: file=' + miniGameFile);
-    setJson('ladder_players', players);
+    // Route through the mini-game store: the identity split writes club-side
+    // changes to ladder_players and the rows to the per-file cache
+    // (mini_game_<file>). The old setJson('ladder_players', players) wrote
+    // mini-game players — mini identities and mini nRatings — INTO the club
+    // ladder cache, and the mini-game cache itself was never updated here.
+    // notify=false matches the old (non-notifying) behavior.
+    await dataService.saveLocalMiniGamePlayers(players, false);
     if (shouldLog(5)) console.debug('[SAVE] Mini-game localStorage written');
     if (waitForServer) {
       const url = dataService.getConfigServerUrl();
@@ -591,11 +604,11 @@ export function setZoomLevel(level: number): void { setJson('ladder_zoom', level
 
 export function getClientId(): string {
   let id = sessionStorage.getItem('ladder_client_id');
-  if (!id) { id = `client_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`; sessionStorage.setItem('ladder_client_id', id); }
+  if (!id) { id = `client_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`; sessionStorage.setItem('ladder_client_id', id); }
   return id;
 }
 
-function getClientName(clientId: string): string { return `Client ${clientId.substr(-4)}`; }
+function getClientName(clientId: string): string { return `Client ${clientId.slice(-4)}`; }
 
 export function getServerUrl(): string | null {
   try {
@@ -676,12 +689,11 @@ export async function getAdminLockInfo(): Promise<{ locked: boolean; holderId?: 
 
 export async function checkWritePermission(): Promise<boolean> {
   const url = getServerUrl();
-  if (!url) { // console.log('[CHECK-WRITE] no server URL → true')
+  if (!url) {
     return true; }
   const settings = loadUserSettings();
-  if (!settings.apiKey || !settings.apiKey.trim()) { // console.log('[CHECK-WRITE] no API key → false')
+  if (!settings.apiKey || !settings.apiKey.trim()) {
     return false; }
-  // console.log('[CHECK-WRITE] has API key → true')
   return true;
 }
 

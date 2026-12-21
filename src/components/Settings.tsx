@@ -17,7 +17,8 @@ import {
 } from "lucide-react";
 import "../css/index.css";
 import { getSettings, saveSettings } from "../services/storageService";
-import { loadUserSettings, saveUserSettings, normalizeServerUrl, getLastWorkingConfig, type UserSettings } from "../services/userSettingsStorage";
+import { loadUserSettings, saveUserSettings, normalizeServerUrl, getLastWorkingConfig, updateStoredKeyRole, type UserSettings } from "../services/userSettingsStorage";
+import { verifyApiKey } from "../utils/authCheck";
 import { debugClick, debugInput } from "../utils/debug";
 import { useTooltips } from "../hooks/useTooltips";
 
@@ -130,11 +131,25 @@ export default function Settings({
       : 'Local mode';
     alert(`Settings saved successfully!\n\n${mode}`);
     
-    // Reload to apply server configuration changes
-    setTimeout(() => {
+    // Reload to apply server configuration changes. When a key is set, let
+    // /api/auth/verify record its role FIRST - otherwise a (re)typed key
+    // comes back role-less ("Key stored") after the reload until the
+    // API-key dialog happens to open. The race caps the wait so an
+    // unreachable server never blocks the reload.
+    const reload = () => {
       console.debug('[Settings] Reloading to apply server configuration...');
       window.location.reload();
-    }, 500);
+    };
+    if (userSettings.server && userSettings.apiKey) {
+      const verified = verifyApiKey(userSettings.server, userSettings.apiKey)
+        .then((role) => {
+          if (role) updateStoredKeyRole(role, userSettings.apiKey);
+        })
+        .catch(() => {});
+      void Promise.race([verified, new Promise((resolve) => setTimeout(resolve, 2500))]).then(reload);
+    } else {
+      setTimeout(reload, 500);
+    }
   };
 
   const saveForAction = () => {
@@ -275,7 +290,7 @@ export default function Settings({
               Configuration
             </h3>
 
-            {/* tooltip.md: [Settings Panel] Configuration Section */}
+            {/* [Settings Panel] Configuration Section */}
             <div style={{ marginBottom: "1.5rem" }}>
               <label
                 title={tt("Show/hide rating columns in the ladder table")}
@@ -301,7 +316,7 @@ export default function Settings({
               </p>
             </div>
 
-            {/* tooltip.md: [Settings Panel] Configuration Section */}
+            {/* [Settings Panel] Configuration Section */}
             <div style={{ marginBottom: "1.5rem" }}>
               <label
                 title={tt("Enable/disable hover tooltips on menu items and settings")}
@@ -447,7 +462,7 @@ export default function Settings({
             >
 {isAdmin && (
                  <>
-                   {/* tooltip.md: [Settings Panel] Actions Section */}
+                   {/* [Settings Panel] Actions Section */}
                    {onWalkThroughReports && (
                      <button
                        title={tt("Step through game-by-game rating calculations")}
@@ -805,7 +820,7 @@ export default function Settings({
         </div>
         )}
 
-        {/* tooltip.md: [Settings Panel] Server Connection Section */}
+        {/* [Settings Panel] Server Connection Section */}
         <div
           style={{
             backgroundColor: '#f8fafc',

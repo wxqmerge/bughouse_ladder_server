@@ -26,8 +26,11 @@ export function detectDuplicateRanks(players: PlayerData[]): string[] {
 export function detectMissingRanks(players: PlayerData[]): number[] {
   if (!players || players.length === 0) return [];
 
-  const ranks = players.map(p => p.rank).sort((a, b) => a - b);
-  const maxRank = ranks[ranks.length - 1];
-  const expectedRanks = new Set(Array.from({ length: maxRank }, (_, i) => i + 1));
-  return ranks.filter(r => !expectedRanks.has(r));
+  const ranks = new Set(players.map(p => p.rank));
+  const maxRank = Math.max(...players.map(p => p.rank));
+  const missing: number[] = [];
+  for (let r = 1; r <= maxRank; r++) {
+    if (!ranks.has(r)) missing.push(r);
+  }
+  return missing;
 }

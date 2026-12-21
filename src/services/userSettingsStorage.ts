@@ -111,7 +111,16 @@ export const saveUserSettings = (settings: UserSettings): void => {
     } else {
       apiKeyTs = 0;
     }
-    localStorage.setItem(getUserSettingsKey(), JSON.stringify({ ...settings, server: normalizedServer, apiKeyTs }));
+    // Callers that rebuild a bare {server, apiKey} (Settings save, every
+    // per-action save) must not silently wipe a role that was verified
+    // earlier for the SAME key; a changed or removed key resets the role
+    // to '' until something re-verifies it (bootstrap / dialog / Settings).
+    let apiKeyRole = settings.apiKeyRole;
+    if (apiKeyRole === undefined) {
+      const prevRole = previous && (previous.apiKeyRole === 'admin' || previous.apiKeyRole === 'user') ? previous.apiKeyRole : '';
+      apiKeyRole = settings.apiKey && previous && previous.apiKey === settings.apiKey ? prevRole : '';
+    }
+    localStorage.setItem(getUserSettingsKey(), JSON.stringify({ ...settings, server: normalizedServer, apiKeyTs, apiKeyRole }));
     console.debug('[UserSettings] Saved settings:', { server: normalizedServer || '(empty)', apiKey: settings.apiKey ? '(set)' : '(empty)' });
   } catch (error) {
     console.error('[UserSettings] Failed to save settings:', error);
@@ -120,14 +129,18 @@ export const saveUserSettings = (settings: UserSettings): void => {
 
 /**
  * Patch the role of the currently stored key after background verification
- * (does not touch the key itself or the timestamp).
+ * (does not touch the key itself or the timestamp). When `expectedKey` is
+ * given, the patch applies only while that exact key is still the stored
+ * one — a slow background verify must not mislabel a key the user has
+ * since replaced via the dialog or a new link.
  */
-export function updateStoredKeyRole(role: 'admin' | 'user'): void {
+export function updateStoredKeyRole(role: 'admin' | 'user', expectedKey?: string): void {
   try {
     const stored = localStorage.getItem(getUserSettingsKey());
     if (!stored) return;
     const parsed = JSON.parse(stored);
     if (parsed && typeof parsed === 'object' && parsed.apiKey) {
+      if (expectedKey !== undefined && parsed.apiKey !== expectedKey) return;
       parsed.apiKeyRole = role;
       localStorage.setItem(getUserSettingsKey(), JSON.stringify(parsed));
     }
@@ -157,7 +170,6 @@ export function saveLastWorkingConfig(server: string, apiKey: string): void {
   try {
     const normalizedServer = normalizeServerUrl(server);
     localStorage.setItem(getLastWorkingConfigKey(), JSON.stringify({ server: normalizedServer, apiKey }));
-    // console.log('[UserSettings] Saved last working config:', { server: normalizedServer, hasKey: !!apiKey });
   } catch (error) {
     console.error('[UserSettings] Failed to save last working config:', error);
   }
@@ -269,7 +281,7 @@ export async function loadConfigFromUrl(): Promise<boolean> {
   const verifyStoredKeyInBackground = (serverUrl: string, apiKey: string) => {
     if (!serverUrl || !apiKey.trim()) return;
     void verifyApiKey(serverUrl, apiKey).then((role) => {
-      if (role) updateStoredKeyRole(role);
+      if (role) updateStoredKeyRole(role, apiKey);
     });
   };
 

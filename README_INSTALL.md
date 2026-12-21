@@ -395,9 +395,9 @@ Share a single URL with users to auto-configure everything (overrides auto-detec
 | Local mode | `?config=2` | Reset to local (no server) |
 | Remote file load | `?config=3&file=http://host/file.tab` | Fetch and load .tab/.xls from URL |
 
-**Example for production deployment:**
+**Example for production deployment (public page URL ends in `/dist/`):**
 ```
-https://your-domain.com/my-project/#key=your-api-key-here
+https://your-domain.com/my-project/dist/#key=your-api-key-here
 ```
 
 #### Method 4: Drag & Drop (Local Files)
@@ -501,11 +501,11 @@ To run multiple ladder versions (e.g., development and release) on the same serv
 ### Architecture
 
 ```
-Browser → your-domain.com/my-project/ → my-project.your-domain.com (HTTPS) → Nginx → localhost:3000
-Browser → your-domain.com/rel-ladder/ → rel-ladder.your-domain.com (HTTPS) → Nginx → localhost:3001
+Browser → your-domain.com/my-project/dist/ → Cloudflare Tunnel → Nginx → (page: repo checkout; /api/: localhost:3000)
+Browser → your-domain.com/rel-ladder/dist/ → Cloudflare Tunnel → Nginx → (page: repo checkout; /api/: localhost:3001)
 ```
 
-Path-served frontends are published as `published.html` at the repo root by `deploy/update.sh` and served by the location blocks in `deploy/nginx/ladder-app-location.conf.template` (old `/dist/` URLs 301 to the root).
+Public serving (permanent Cloudflare-tunnel model): the page is served from the repo checkout at `/<instance>/dist/`, and the app uses the page's own origin for the API — one ladder per public hostname; extra ladders get extra tunnel hostnames. Include `deploy/nginx/ladder-repo-deny.conf` in every public server block (repo-tree exposure + `X-Forwarded-For`). The root-path scheme (`published.html` + `deploy/nginx/ladder-app-location.conf.template` 301s) is parked — do not install it while customer bookmarks use `/dist/`.
 
 ### Service Files
 
@@ -638,12 +638,12 @@ sudo nginx -t && sudo systemctl reload nginx
 
 **Development:**
 ```
-https://your-domain.com/my-project/#key=mykey
+https://your-domain.com/my-project/dist/#key=mykey
 ```
 
 **Release:**
 ```
-https://your-domain.com/rel-ladder/#key=mykey
+https://your-domain.com/rel-ladder/dist/#key=mykey
 ```
 
 ### SSL for Multiple Subdomains

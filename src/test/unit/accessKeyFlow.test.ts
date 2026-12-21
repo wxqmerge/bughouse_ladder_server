@@ -112,6 +112,52 @@ describe('user settings stored-key TTL', () => {
   });
 });
 
+describe('stored key role: patch pinning and save-time preservation', () => {
+  beforeEach(() => {
+    localStorageMock.clear();
+    setLocation('/bughouse-ladder/');
+  });
+
+  async function freshModule() {
+    vi.resetModules();
+    return await import('../../services/userSettingsStorage');
+  }
+
+  it('updateStoredKeyRole only patches while the verified key is still the stored one', async () => {
+    const mod = await freshModule();
+    mod.saveUserSettings({ server: 'https://s.example.com', apiKey: 'k1', apiKeyRole: 'user' });
+    // user swapped the key via the dialog before the slow verify landed
+    mod.saveUserSettings({ server: 'https://s.example.com', apiKey: 'k2', apiKeyRole: '' });
+    mod.updateStoredKeyRole('admin', 'k1');
+    expect(mod.loadUserSettings().apiKeyRole).toBe('');
+    // ...a verify for the key that IS stored does patch
+    mod.updateStoredKeyRole('admin', 'k2');
+    expect(mod.loadUserSettings().apiKeyRole).toBe('admin');
+  });
+
+  it('a save with the SAME key keeps the previously verified role', async () => {
+    const mod = await freshModule();
+    mod.saveUserSettings({ server: 'https://s.example.com', apiKey: 'k1', apiKeyRole: 'admin' });
+    // bare {server, apiKey} saves (Settings, per-action saves) must not wipe it
+    mod.saveUserSettings({ server: 'https://s.example.com', apiKey: 'k1' });
+    expect(mod.loadUserSettings().apiKeyRole).toBe('admin');
+  });
+
+  it('a save with a NEW key resets the role until it is re-verified', async () => {
+    const mod = await freshModule();
+    mod.saveUserSettings({ server: 'https://s.example.com', apiKey: 'k1', apiKeyRole: 'admin' });
+    mod.saveUserSettings({ server: 'https://s.example.com', apiKey: 'k2' });
+    expect(mod.loadUserSettings().apiKeyRole).toBe('');
+  });
+
+  it('removing the key clears the role', async () => {
+    const mod = await freshModule();
+    mod.saveUserSettings({ server: 'https://s.example.com', apiKey: 'k1', apiKeyRole: 'admin' });
+    mod.saveUserSettings({ server: 'https://s.example.com', apiKey: '' });
+    expect(mod.loadUserSettings().apiKeyRole).toBe('');
+  });
+});
+
 describe('fragment bootstrap (#key=)', () => {
   beforeEach(() => {
     localStorageMock.clear();

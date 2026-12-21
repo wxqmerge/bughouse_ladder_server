@@ -16,6 +16,21 @@ ladder_secret_file_for() {
     printf '%s/%s.env' "$LADDER_SECRET_DIR" "$1"
 }
 
+# Extract the first server_name token from an nginx server-block conf as a
+# single whitespace-free token (empty when the conf is missing/unparsable).
+# Shared by URL-producing scripts (admin-urls, create_html, rotate-key-all,
+# verify) — the only sanctioned copy of that grep|sed|awk pipeline.
+ladder_extract_server_name() {
+    local conf="$1"
+    [ -f "$conf" ] || return 0
+    grep 'server_name' "$conf" 2>/dev/null | head -1 | tr -d '\r\n\t' | sed 's/server_name//;s/;//' | tr -s ' ' | awk '{print $1}'
+}
+
+# Parent domain of an instance FQDN (bughouse-ladder.example.com -> example.com).
+ladder_parent_domain() {
+    printf '%s' "$1" | tr -d '[:space:]' | sed 's/^[^.]*\.//'
+}
+
 ladder_read_env_value() {
     local var="$1"
     shift
@@ -42,6 +57,11 @@ ladder_read_env_value() {
 
 ladder_has_env_value() {
     ladder_read_env_value "$@" >/dev/null 2>&1
+}
+
+# Escape sed metacharacters (backslash, ampersand, slash) in a sed replacement value.
+ladder_escape_sed_replacement() {
+    printf '%s' "$1" | sed -e 's/[\\&/]/\\&/g'
 }
 
 ladder_prepare_secret_dir() {

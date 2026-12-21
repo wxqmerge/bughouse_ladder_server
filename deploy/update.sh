@@ -58,9 +58,14 @@ echo ""
 
 # 1. Stash any local changes
 echo "[1/10] Stashing local changes..."
-if ! git diff --quiet 2>/dev/null; then
+STASHED=0
+# `git diff --quiet HEAD` covers STAGED and unstaged changes; plain
+# `git diff --quiet` misses staged-only changes (e.g. `git rm --cached`
+# entries), which would then collide with the pull/rebase.
+if ! git diff --quiet HEAD 2>/dev/null; then
     if git stash; then
         echo "  Changes stashed."
+        STASHED=1
     else
         echo "  ERROR: Failed to stash changes."
         echo "  Aborting. Fix your local changes and try again."
@@ -81,6 +86,18 @@ else
     git stash pop 2>/dev/null || true
     echo "  Aborting."
     exit 1
+fi
+
+# Restore the stash on the SUCCESS path too — previously only the failure
+# path popped, so a successful update silently stranded the local changes
+# in the stash and the working tree lost them.
+if [ "$STASHED" = "1" ]; then
+    echo "  Restoring stashed local changes..."
+    if git stash pop; then
+        echo "  Changes restored."
+    else
+        echo "  WARNING: stash pop conflicted with the update — resolve manually (git stash list)."
+    fi
 fi
 
 # 3. Validate API keys are configured

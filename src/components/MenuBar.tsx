@@ -128,7 +128,7 @@ export default function MenuBar({
     setOpenMenu(openMenu === menuName ? null : menuName);
   };
 
-  // tooltip.md: [Menu Bar] File Menu Items
+  // [Menu Bar] File Menu Items
   const fileMenuItems: MenuItem[] = [
     {
       icon: <Upload size={16} />,
@@ -157,7 +157,7 @@ export default function MenuBar({
 
   const visibleTitles = getVisibleTitles(isAdmin, availableMiniGames);
 
-  // tooltip.md: [Menu Bar] Title Menu Items
+  // [Menu Bar] Title Menu Items
   const titleMenuItems: MenuItem[] = visibleTitles
     .sort((a, b) => (LADDER_SHORTCUTS?.[a] ?? 99) - (LADDER_SHORTCUTS?.[b] ?? 99))
     .map((title) => {
@@ -188,7 +188,7 @@ export default function MenuBar({
       };
     });
 
-  // tooltip.md: [Menu Bar] Sort Menu Items
+  // [Menu Bar] Sort Menu Items
   const sortMenuItems: MenuItem[] = [
     {
       icon: <Hash size={16} />,
@@ -247,7 +247,7 @@ export default function MenuBar({
     },
   ];
 
-  // tooltip.md: [Menu Bar] Operations Menu Items
+  // [Menu Bar] Operations Menu Items
   const operationsMenuItems: MenuItem[] = [
     {
       icon: <RefreshCw size={16} />,
@@ -358,7 +358,7 @@ export default function MenuBar({
           disabled: !writePermission && !isAdmin,
           tooltip: tt("Toggle admin mode for write access"),
         }]),
-    // tooltip.md: [Menu Bar] Operations Menu Items
+    // [Menu Bar] Operations Menu Items
     ...(isAdmin && onRestoreBackup
       ? [
           {
@@ -390,7 +390,7 @@ export default function MenuBar({
           },
         ]
       : []),
-    // tooltip.md: [Menu Bar] Operations Menu Items
+    // [Menu Bar] Operations Menu Items
     {
       icon: <SettingsIcon size={16} />,
       label: "Settings",
@@ -415,7 +415,7 @@ export default function MenuBar({
     } as MenuItem] : []),
   ];
 
-  // tooltip.md: [Menu Bar] View Menu Items
+  // [Menu Bar] View Menu Items
   const viewMenuItems: MenuItem[] = [
     {
       icon: <Minus size={16} />,
@@ -584,7 +584,7 @@ export default function MenuBar({
     );
   };
 
-  // tooltip.md: [Menu Bar] Menu Triggers
+  // [Menu Bar] Menu Triggers
   const menuTriggerTooltips: Record<string, string | undefined> = {
     File: tt("Load or export ladder data"),
     Sort: tt("Sort players by different criteria"),
@@ -671,7 +671,7 @@ export default function MenuBar({
             }}
           >
             {projectName} {getVersionString()}
-            {/* tooltip.md: [Status Banner] SERVER DOWN */}
+            {/* [Status Banner] SERVER DOWN */}
             {isServerDown && (
               <span
                 title={tt("Connection to server is lost. Working with local data.")}
@@ -708,7 +708,7 @@ export default function MenuBar({
             )}
           </h1>
         )}
-        {/* tooltip.md: [Menu Bar] Menu Bar Info */}
+        {/* [Menu Bar] Menu Bar Info */}
         {playerCount !== undefined && (
           <div
             title={tt("Number of players currently loaded")}

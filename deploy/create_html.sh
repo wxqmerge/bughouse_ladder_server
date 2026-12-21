@@ -88,8 +88,8 @@ for dir in "$BASE"/*/; do
     parent_domain=""
     for conf in /etc/nginx/sites-available/${name}.*.conf; do
         if [ -f "$conf" ]; then
-            proj_domain=$(grep 'server_name' "$conf" 2>/dev/null | head -1 | tr -d '\r\n\t' | sed 's/server_name//;s/;//' | tr -s ' ' | awk '{print $1}')
-            parent_domain=$(echo "$proj_domain" | tr -d '[:space:]' | sed 's/^[^.]*\.//')
+            proj_domain=$(ladder_extract_server_name "$conf")
+            parent_domain=$(ladder_parent_domain "$proj_domain")
             break
         fi
     done
@@ -166,6 +166,9 @@ cat >> "$OUTPUT" << 'FOOTER'
     </DL><p>
 </DL><p>
 FOOTER
+
+# Restrict the bookmark file to the owner - it contains plaintext API keys in the #key= fragments
+chmod 600 "$OUTPUT" 2>/dev/null || true
 
 # Cleanup temp files
 rm -f "$ADMIN_TMP" "$USER_TMP" "$VIEW_TMP"

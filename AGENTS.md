@@ -87,7 +87,7 @@ When no manual server config exists, the app auto-detects from `window.location.
 - `ADMIN_API_KEY` protects `/api/admin/*`. `USER_API_KEY` protects write operations (PUT/DELETE on ladder, POST on games).
 
 ## Gotchas
-- **Frontend is served at `/<instance>/` (no `/dist/`):** `update.sh` step 6b copies the built `dist/index.html` to gitignored `published.html` at the repo root; nginx location blocks live in `deploy/nginx/ladder-app-location.conf.template` (includes repo-tree deny rules + old-`/dist/` 301s). CSP for these responses MUST include `script-src 'unsafe-inline'` (singlefile bundle) or the page is blank.
+- **Public serving = Cloudflare tunnel + `/dist/` (permanent, Dec 2026):** customers use `https://<public-host>/<instance>/dist/`; nginx serves the app from the repo checkout, so every public server block MUST include `deploy/nginx/ladder-repo-deny.conf` (blocks `server/.env`, `data/ladder.tab`, docs — keeps `/dist/` serving — and passes `X-Forwarded-For`; pair with `TRUST_PROXY=2`). `#key=` bookmarks use the page origin as API → ONE ladder per public host; new public ladders need new tunnel hostnames. The root-path scheme (`update.sh` step 6b still copies `dist/index.html` to gitignored `published.html`; blocks in `deploy/nginx/ladder-app-location.conf.template`) is PARKED — its `/dist/`→root 301s would break customer bookmarks if installed. CSP for nginx-served responses MUST include `script-src 'unsafe-inline'` (singlefile bundle) or the page is blank.
 - **Server build order matters:** Always use `npm run build` in `server/`, never `tsc` alone.
 - **Frontend build also compiles shared:** `npm run build` runs `compile-shared.js` first. Don't skip it.
 - **`ladder.tab` is gitignored:** You must create or import data to test server-side features.
@@ -99,4 +99,4 @@ When no manual server config exists, the app auto-detects from `window.location.
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for multi-client sync details, data flow diagrams, SSE event types, merge algorithms, and performance notes.
 
 ## Add Player Flow
-See [ADD_PLAYER_FLOW_TRACE.md](./ADD_PLAYER_FLOW_TRACE.md) for step-by-step console trace and implementation details of the Enter Games → Add Player flow.
+The Enter Games → Add Player flow (inline error-dialog button, AddPlayerDialog, then save) is implemented in src/components/LadderForm.tsx + src/components/ErrorDialog.tsx; see src/components/AddPlayerDialog.tsx for the form. The old console-trace doc was removed; see [ARCHITECTURE.md](./ARCHITECTURE.md) and [SPECIFICATION.md](./SPECIFICATION.md) for the flow and error codes.

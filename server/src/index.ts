@@ -1,8 +1,8 @@
-import dotenv from 'dotenv';
-
-// Load environment variables from multiple possible locations
-dotenv.config({ path: '.env' });
-dotenv.config({ path: '../.env' });
+// MUST stay the first import: loads .env before any module body evaluates.
+// (ESM hoists all imports above this file's body — dataService captures
+// process.env.TAB_FILE_PATH at module-evaluation time, so inline
+// dotenv.config() calls below the imports ran too late. See loadEnv.ts.)
+import './loadEnv.js';
 
 // Debug: log all loaded env vars
 console.log('[ENV] NODE_ENV:', process.env.NODE_ENV);
@@ -130,6 +130,20 @@ const sseLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// Key-verification limiter: /api/auth/verify is the only endpoint that
+// answers "is this key guess correct" and is hit once per #key= bookmark
+// bootstrap, so the general 5000/15min bucket is far too generous for it.
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: parseInt(process.env.AUTH_MAX_VERIFY_PER_IP || '30', 10) || 30,
+  message: {
+    success: false,
+    error: { message: 'Too many key-verification attempts. Please slow down.' },
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 // Admin lock rate limiter (lenient - status checks happen every 10 seconds)
 const adminLockLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
@@ -169,6 +183,7 @@ app.use(cors({
 }));
 
 app.use('/api/admin-lock', adminLockLimiter); // Apply lenient limiter to admin-lock
+app.use('/api/auth', authLimiter); // Strict bucket for the key-verify endpoint
 app.use('/api', apiLimiter); // General limiter for other API routes
 
 // Security middleware with Content Security Policy
@@ -176,7 +191,12 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'"],
+      // The production bundle is single-file (viteSingleFile inlines the app
+      // script), so 'unsafe-inline' is REQUIRED for any Express-served page —
+      // the same rule the nginx CSP follows (deploy/nginx/csp.conf; AGENTS.md
+      // gotchas). Without it the SPA renders blank whenever Express serves
+      // dist/ directly (the NODE_ENV=production static path below).
+      scriptSrc: ["'self'", "'unsafe-inline'"],
       styleSrc: ["'self'", "'unsafe-inline'"],
       imgSrc: ["'self'", 'data:', 'blob:'],
       // connectSrc carries every configured cross-origin API origin ('self'
@@ -249,7 +269,8 @@ app.get('/health', (req: Request, res: Response) => {
 
 // Key verification for the client's API-key dialog (hiker-style endpoint;
 // 403 = no keys configured on the process, 401 = missing/wrong key,
-// 200 = { data: { role } }). Covered by the general apiLimiter on /api/*.
+// 200 = { data: { role } }). Covered by the dedicated authLimiter on
+// /api/auth (AUTH_MAX_VERIFY_PER_IP, default 30/15min/IP).
 app.get('/api/auth/verify', verifyApiKeyHandler);
 
 // SSE endpoint for real-time data updates (metadata-only payloads).

@@ -15,23 +15,12 @@ import {
   generateTrophyReport as sharedGenerateTrophyReport,
   parseMiniGameImportContent,
 } from '../../shared/utils/trophyGeneration';
-import { parsePlayerLine, parseTabContent as sharedParseTabContent, playersToTabContent as sharedPlayersToTabContent, detectTabFormat, EXPECTED_DATA_FIELDS } from '../../shared/utils/tabUtils';
-
-// Re-export for backward compatibility
-export { parseTabContent } from '../../shared/utils/tabUtils';
+import { parseTabContent as sharedParseTabContent, detectTabFormat, playersToTabContent } from '../../shared/utils/tabUtils';
 
 const MINI_GAME_PREFIX = 'mini_game_';
 
 function getStorageKey(fileName: string): string {
   return MINI_GAME_PREFIX + fileName;
-}
-
-function preserveRawTabContent(ladderData: LadderData): string {
-  return ladderData.rawLines.join('\n') + '\n';
-}
-
-export function playersToTabContent(players: PlayerData[]): string {
-  return sharedPlayersToTabContent(players);
 }
 
 export async function importMiniGameFiles(content: string): Promise<{ imported: string[]; errors: string[] }> {
@@ -60,6 +49,10 @@ export async function importMiniGameFiles(content: string): Promise<{ imported: 
 
   const sections = parseMiniGameImportContent(content);
   const importedMiniGames = new Set<string>();
+  // Files whose import was ATTEMPTED, succeeded or not. The cleanup below
+  // must never delete an attempted file: a parse failure leaves the cached
+  // file as the only copy of it.
+  const attemptedMiniGames = new Set<string>();
 
   for (const { fileName, fileContent } of sections) {
     const normFileName = fileName.toLowerCase();
@@ -85,6 +78,8 @@ export async function importMiniGameFiles(content: string): Promise<{ imported: 
       errors.push(`Unknown file: ${fileName}`);
       continue;
     }
+
+    attemptedMiniGames.add(normFileName);
 
     try {
       // Detect format issues before parsing
@@ -118,7 +113,10 @@ export async function importMiniGameFiles(content: string): Promise<{ imported: 
         }
       }
 
-      localStorage.setItem(getStorageKey(normFileName), preserveRawTabContent(ladderData));
+      // Serialize the DEDUPED players — the old rawLines join re-serializes
+      // the PRE-dedupe content (and stale rawLines), silently undoing the
+      // dedupe guard above.
+      localStorage.setItem(getStorageKey(normFileName), playersToTabContent(ladderData.players));
       imported.push(normFileName);
       importedMiniGames.add(normFileName);
     } catch (err) {
@@ -126,9 +124,11 @@ export async function importMiniGameFiles(content: string): Promise<{ imported: 
     }
   }
 
-  // Remove mini-game files that weren't in the import
+  // Remove mini-game files that were OMITTED from the import ("replace the
+  // set" semantics — a full backup was taken above). Attempted files are kept
+  // even when their import failed (their cached content is the only copy).
   for (const fileName of MINI_GAME_FILES) {
-    if (importedMiniGames.has(fileName)) continue;
+    if (importedMiniGames.has(fileName) || attemptedMiniGames.has(fileName)) continue;
     localStorage.removeItem(getStorageKey(fileName));
   }
 
@@ -184,11 +184,32 @@ async function writeMiniGameFile(fileName: string, ladderData: LadderData): Prom
     setJson('ladder_players', updatedClub);
   }
 
-  // Write mini-game file with merged identity + original nRating/gameResults
-  const content = preserveRawTabContent({ ...ladderData, players: miniGamePlayers });
+  // Write mini-game file with merged identity + original nRating/gameResults.
+  // Serialize from the PLAYERS, not ladderData.rawLines: callers pass
+  // rawLines: [] (server-fetch cache) or the PRE-edit file content, so the
+  // old raw-lines join blanked the cache or silently discarded every edit.
+  const content = playersToTabContent(miniGamePlayers);
   localStorage.setItem(getStorageKey(fileName), content);
 
   return { identityUpdates, miniGameWritten: true };
+}
+
+/**
+ * Synchronous last-resort persistence of a mini-game dataset. Used by the
+ * beforeunload safety net in LadderForm — async writes cannot complete
+ * during unload. Writes the SAME raw key readMiniGameFile reads.
+ * Identity propagation is intentionally skipped here: the debounced save
+ * path (writeMiniGameFile) owns that; this only keeps the cache from
+ * going stale when the tab is closed with unsaved edits.
+ */
+export function saveMiniGameCacheSync(fileName: string, players: PlayerData[]): boolean {
+  try {
+    localStorage.setItem(getStorageKey(fileName), playersToTabContent(players));
+    return true;
+  } catch (e) {
+    console.warn(`[miniGameLocalStorage] Failed to cache mini-game "${fileName}" on unload:`, e);
+    return false;
+  }
 }
 
 export const miniGameStore: MiniGameStore = {

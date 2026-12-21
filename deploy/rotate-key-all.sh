@@ -104,13 +104,13 @@ for dir in "$BASE"/*/; do
         fi
     else
         if grep -q '^ADMIN_API_KEY=' "$ENV_FILE"; then
-            sed -i "s/^ADMIN_API_KEY=.*/ADMIN_API_KEY=$NEW_ADMIN_KEY/" "$ENV_FILE"
+            sed -i "s/^ADMIN_API_KEY=.*/ADMIN_API_KEY=$(ladder_escape_sed_replacement "$NEW_ADMIN_KEY")/" "$ENV_FILE"
         else
             echo "ADMIN_API_KEY=$NEW_ADMIN_KEY" >> "$ENV_FILE"
         fi
 
         if grep -q '^USER_API_KEY=' "$ENV_FILE"; then
-            sed -i "s/^USER_API_KEY=.*/USER_API_KEY=$NEW_USER_KEY/" "$ENV_FILE"
+            sed -i "s/^USER_API_KEY=.*/USER_API_KEY=$(ladder_escape_sed_replacement "$NEW_USER_KEY")/" "$ENV_FILE"
         else
             echo "USER_API_KEY=$NEW_USER_KEY" >> "$ENV_FILE"
         fi
@@ -154,8 +154,8 @@ if [ ${#UPDATED[@]} -gt 0 ]; then
             parent_domain=""
             for conf in /etc/nginx/sites-available/${name}.*.conf; do
                 if [ -f "$conf" ]; then
-                    proj_domain=$(grep 'server_name' "$conf" 2>/dev/null | head -1 | tr -d '\r\n\t' | sed 's/server_name//;s/;//' | tr -s ' ' | awk '{print $1}')
-                    parent_domain=$(echo "$proj_domain" | tr -d '[:space:]' | sed 's/^[^.]*\.//')
+                    proj_domain=$(ladder_extract_server_name "$conf")
+                    parent_domain=$(ladder_parent_domain "$proj_domain")
                     break
                 fi
             done

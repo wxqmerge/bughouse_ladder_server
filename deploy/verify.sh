@@ -189,7 +189,7 @@ echo "9. SSL certificates"
 if command -v certbot > /dev/null 2>&1; then
     echo "  [INFO] Certbot certificates:"
     SERVER_CONF="/etc/nginx/sites-available/${PROJECT_NAME}.${DOMAIN}.conf"
-    proj_domain=$(grep 'server_name' "$SERVER_CONF" 2>/dev/null | sed 's/server_name//;s/;//' | tr -s ' ' | awk '{print $1}')
+    proj_domain=$(ladder_extract_server_name "$SERVER_CONF")
     if [ -n "$proj_domain" ]; then
         if certbot certificates 2>/dev/null | grep -q "$proj_domain"; then
             certbot certificates 2>/dev/null | grep -E "Domain|Path" | while read -r line; do
@@ -303,7 +303,7 @@ echo ""
 echo "13. Health endpoint (nginx proxy)"
 SERVER_CONF="/etc/nginx/sites-available/${PROJECT_NAME}.${DOMAIN}.conf"
 if [ -f "$SERVER_CONF" ]; then
-    proj_domain=$(grep 'server_name' "$SERVER_CONF" 2>/dev/null | sed 's/server_name//;s/;//' | tr -s ' ' | awk '{print $1}')
+    proj_domain=$(ladder_extract_server_name "$SERVER_CONF")
     if [ -n "$proj_domain" ]; then
         HEALTH_URL="https://${proj_domain}/health"
         http_code=$(curl -sk -o /dev/null -w "%{http_code}" --max-time 5 "$HEALTH_URL" 2>/dev/null)
@@ -395,11 +395,11 @@ if [ -n "$CORS_ORIGINS" ]; then
         # Extract parent domain from nginx config
         SERVER_CONF="/etc/nginx/sites-available/${PROJECT_NAME}.${DOMAIN}.conf"
         if [ -f "$SERVER_CONF" ]; then
-            proj_domain=$(grep 'server_name' "$SERVER_CONF" 2>/dev/null | sed 's/server_name//;s/;//' | tr -s ' ' | awk '{print $1}')
+            proj_domain=$(ladder_extract_server_name "$SERVER_CONF")
             if [ -n "$proj_domain" ]; then
                 # The parent domain is everything after the first dot in the project domain
                 # e.g., project.example.com -> example.com
-                parent_domain=$(echo "$proj_domain" | sed 's/^[^.]*\.//')
+                parent_domain=$(ladder_parent_domain "$proj_domain")
                 parent_origin="https://$parent_domain"
 
                 echo "  [INFO] Project domain: $proj_domain"
@@ -561,7 +561,7 @@ if [ $FAIL -gt 0 ]; then
     echo "SUGGESTIONS:"
     SERVER_CONF="/etc/nginx/sites-available/${PROJECT_NAME}.${DOMAIN}.conf"
     if [ -f "$SERVER_CONF" ]; then
-        proj_domain=$(grep 'server_name' "$SERVER_CONF" 2>/dev/null | sed 's/server_name//;s/;//' | tr -s ' ' | awk '{print $1}')
+        proj_domain=$(ladder_extract_server_name "$SERVER_CONF")
         if [ -n "$proj_domain" ]; then
             # Check if config is enabled
             ENABLED_LINK="/etc/nginx/sites-enabled/${PROJECT_NAME}.${DOMAIN}.conf"
@@ -576,7 +576,7 @@ if [ $FAIL -gt 0 ]; then
                 echo "  - SSL not in nginx: sudo certbot --nginx -d $proj_domain"
             fi
             # CORS fix suggestion
-            parent_domain=$(echo "$proj_domain" | sed 's/^[^.]*\.//')
+            parent_domain=$(ladder_parent_domain "$proj_domain")
             if [ -f "server/.env" ]; then
                 env_cors=$(grep '^CORS_ORIGINS=' server/.env 2>/dev/null | cut -d= -f2)
                 if ! echo "$env_cors" | grep -qF "https://$parent_domain"; then

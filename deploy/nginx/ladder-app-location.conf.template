@@ -1,4 +1,13 @@
 # =============================================================================
+# ⚠ PARKED (Dec 2026): the Cloudflare tunnel is the permanent architecture.
+# Customer URLs are https://<public>/<instance>/dist/ and the live nginx does
+# NOT include this snippet. Installing it would 301 every /dist/ customer
+# bookmark onto a root URL the tunnel-era config does not serve. Only install
+# if root serving (published.html) is genuinely brought back; for hardening
+# the LIVE setup use deploy/nginx/ladder-repo-deny.conf instead.
+# =============================================================================
+#
+# =============================================================================
 # ladder-app-location.conf.template — hiker-style root-path serving
 #
 # Serves each ladder at https://<parent-domain>/<instance>/ with NO /dist/

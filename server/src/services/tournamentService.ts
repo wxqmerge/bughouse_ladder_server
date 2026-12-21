@@ -659,6 +659,12 @@ export const tournamentStore: MiniGameStore = {
 
     const sections = parseMiniGameImportContent(content);
     const importedMiniGames = new Set<string>();
+    // Files whose import was ATTEMPTED (parsed + write attempted), whether or
+    // not it succeeded. The stale-cleanup below must never delete an attempted
+    // file: when a write or reconciliation fails, the file's old (or freshly
+    // written) content is the only copy — deleting it turns a failed import
+    // into data loss.
+    const attemptedMiniGames = new Set<string>();
 
     for (const { fileName, fileContent } of sections) {
       const normFileName = fileName.toLowerCase();
@@ -681,6 +687,8 @@ export const tournamentStore: MiniGameStore = {
         errors.push(`Unknown file: ${fileName}`);
         continue;
       }
+
+      attemptedMiniGames.add(normFileName);
 
        try {
         // Parse and dedup before writing to prevent duplicate ranks
@@ -749,9 +757,11 @@ export const tournamentStore: MiniGameStore = {
       }
     }
 
-    // Remove mini-game files that weren't in the import
+    // Remove mini-game files that were omitted from the import ("replace the
+    // set" semantics — the import took a full backup first). Attempted files
+    // are kept even when their import failed (see attemptedMiniGames above).
     for (const fileName of MINI_GAME_FILES) {
-      if (importedMiniGames.has(fileName)) continue;
+      if (importedMiniGames.has(fileName) || attemptedMiniGames.has(fileName)) continue;
       const filePath = path.join(dataDir, fileName);
       try {
         await fs.access(filePath);

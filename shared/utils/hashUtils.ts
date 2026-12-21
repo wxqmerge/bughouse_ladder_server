@@ -1403,7 +1403,7 @@ export function validateGameResult(input: string): ValidationResultResult {
 
   if (hashValue < 0) {
     const errorCode = Math.abs(hashValue);
-    console.log('[validateGameResult] Invalid format:', {
+    if (shouldLogDebug(2)) console.log('[validateGameResult] Invalid format:', {
       input,
       errorCode,
       parsedPlayers: parsedPlayersList,
@@ -1448,7 +1448,7 @@ export function updatePlayerGameData(
     const parsedPlayer3Rank = parsedPlayersList[7];
     const parsedPlayer4Rank = parsedPlayersList[8];
 
-    console.log('[updatePlayerGameData] Invalid format:', {
+    if (shouldLogDebug(2)) console.log('[updatePlayerGameData] Invalid format:', {
       input,
       errorCode,
       parsedPlayers: parsedPlayersList,

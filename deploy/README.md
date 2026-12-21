@@ -3,11 +3,24 @@
 ## Architecture
 
 ```
-Browser → your-domain.com/my-project/ (published.html, root-path serving)
-        → my-project.your-domain.com/api/... (HTTPS) → Nginx → localhost:3000
+Browser → your-domain.com/<instance>/dist/  (page; Cloudflare Tunnel → nginx → repo checkout dir)
+        → https://your-domain.com/api/...   (same origin) → Tunnel → nginx → localhost:3000
 ```
 
-The frontend is served at `your-domain.com/<project-name>/` — no `/dist/` hop (hiker-style). `deploy/update.sh` builds to `dist/` and copies `dist/index.html` to the gitignored `published.html` at the repo root (step 6b); nginx serves that via `deploy/nginx/ladder-app-location.conf.template` and 301-redirects old `/dist/` bookmarks. Fully-proxied subdomain instances instead get the SPA straight from Express. The subdomain `<project-name>.your-domain.com` is always the same as the project directory name. When the client needs API data, it calls `https://<project-name>.your-domain.com/api/...`, which Nginx proxies to the backend.
+**Serving model (permanent since the Cloudflare move, Dec 2026):** customers use
+`https://<public-host>/<instance>/dist/`. nginx serves the app out of the repo
+checkout directory, so every public server block MUST include
+`deploy/nginx/ladder-repo-deny.conf` (blocks `server/.env`, `data/ladder.tab`
+PII, docs, sources; keeps `/dist/` serving) and pass `X-Forwarded-For` so the
+Express limiters see real client IPs (`TRUST_PROXY=2`, see `server/.env.example`).
+`#key=` bookmarks store the **page origin** as the API server, so a public host
+serves exactly ONE ladder's customers — more public ladders means more Cloudflare
+hostnames, not more paths. The older "root-path" design (root URL via
+gitignored `published.html`, old `/dist/` bookmarks 301-redirected) is
+**PARKED**: `update.sh` step 6b still publishes `published.html` and
+`deploy/nginx/ladder-app-location.conf.template` remains its canonical nginx
+blocks, but do NOT install the template while customers hold `/dist/` URLs —
+its 301s would send them to a root path the tunnel config does not serve.
 
 ## Naming Convention
 
@@ -140,12 +153,14 @@ Keys come from hidden prompts or `ROTATE_ADMIN_KEY`/`ROTATE_USER_KEY` environmen
 
 ```bash
 cd /var/www/html/<instance>
-sudo ./deploy/create_html.sh    # writes ~/ladder-bookmarks-<date>.html, mode 0600
+LADDER_PUBLIC_DOMAIN=chess4.us sudo -E ./deploy/create_html.sh   # writes ~/ladder-bookmarks-<date>.html, mode 0600
 ```
+
+`LADDER_PUBLIC_DOMAIN` sets the host used in the generated links; without it the parent is derived from the instance's nginx conf `server_name` (which may still hold LAN-era domains). Each instance yields **Admin**, **User** (game-entry level) and **View** bookmarks — a key missing from the env files produces a warning, never an empty-key link.
 
 Download, import into the browser, then `shred -u` the file on the server and locally. Regenerate after every rotation.
 
-Config URLs carry the key in the **`#key=` fragment**, which browsers never send to nginx — no access-log leakage by construction, and no `access_log off` hack needed. (Boxes still running the legacy `/dist/` + `?key=` scheme can be patched with the now-superseded `deploy/fix-dist-nolog.sh`; `verify.sh` section 19 warns while `?key=` entries exist in readable logs.)
+Config URLs carry the key in the **`#key=` fragment**, which browsers never send to nginx — no access-log leakage by construction, and no `access_log off` hack needed. (Old bookmarks using `?key=` put the key in access logs; `verify.sh` section 19 warns while such entries exist in readable logs, and `deploy/fix-dist-nolog.sh` is the superseded remediation.)
 
 The nginx-served frontend gets no CSP from the Node app — add `deploy/nginx/csp.conf` (CSP + `nosniff`/`frame-ancestors` headers) to the parent vhost as well. The singlefile bundle REQUIRES `'unsafe-inline'` in `script-src`, otherwise the app renders blank.
 
@@ -159,25 +174,25 @@ Never hardcode keys in `.bat`/`.ps1` scripts, tests, or docs.
 
 ### Helpers
 
-`deploy/ladder-env.sh` provides the shared functions (`ladder_read_env_value`, `ladder_has_env_value`, `ladder_write_secret_file`, `ladder_ensure_environment_file`, ...) used by `update.sh`, `verify.sh`, `admin-urls.sh`, `create_html.sh`, `manage_versions.sh`, `secure-env.sh`, and `rotate-key-all.sh`. Override the location with `LADDER_SECRET_DIR` / `LADDER_SECRET_GROUP`.
+`deploy/ladder-env.sh` provides the shared functions (`ladder_read_env_value`, `ladder_has_env_value`, `ladder_write_secret_file`, `ladder_ensure_environment_file`, `ladder_extract_server_name`, `ladder_parent_domain`, ...) used by `update.sh`, `verify.sh`, `admin-urls.sh`, `create_html.sh`, `manage_versions.sh`, `secure-env.sh`, and `rotate-key-all.sh`. Override the secret location with `LADDER_SECRET_DIR` / `LADDER_SECRET_GROUP`.
 
 ## Example URLs
 
-| Project  | Subdomain              | Admin URL (key in fragment — never reaches the server) |
+| Project  | Public serving (tunnel)          | Admin URL (key in fragment — never reaches the server) |
 |----------|------------------------|------------|
-| my-project | my-project.your-domain.com | https://your-domain.com/my-project/#key=mykey |
-| rel-ladder | rel-ladder.your-domain.com | https://your-domain.com/rel-ladder/#key=mykey |
+| bughouse-ladder | your-domain.com/bughouse-ladder/dist/ | https://your-domain.com/bughouse-ladder/dist/#key=mykey |
+| dev-ladder | your-domain.com/dev-ladder/dist/ | https://your-domain.com/dev-ladder/dist/#key=mykey |
 
 ## Frontend Config Strings
 
-**Development:**
+**Admin (game entry + admin tools):**
 ```
-https://your-domain.com/my-project/#key=mykey
+https://your-domain.com/bughouse-ladder/dist/#key=myadminkey
 ```
 
-**Release:**
+**User (game entry):**
 ```
-https://your-domain.com/rel-ladder/#key=mykey
+https://your-domain.com/bughouse-ladder/dist/#key=myuserkey
 ```
 
 The server is auto-detected from the page's own URL; opening the link without a key gives view-only access, and the key in the fragment elevates to user/admin after verification (`/api/auth/verify`). Keys can also be entered at any time via the menu bar's "API Key…" dialog.

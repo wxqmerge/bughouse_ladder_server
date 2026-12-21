@@ -19,5 +19,12 @@ export default defineConfig({
     alias: {
       '@': path.resolve(__dirname, './src'),
     },
+    // Tests must exercise shared/*.ts SOURCES, not the gitignored compiled
+    // *.js artifacts compile-shared.js leaves next to them. Default Vite
+    // extension order tries .js first, so extensionless shared imports (and
+    // explicit `X.js` specifiers from server-side code) silently resolved to
+    // stale artifacts. Prefer .ts/.tsx; keep .js as fallback.
+    extensions: ['.ts', '.tsx', '.mjs', '.js', '.jsx', '.json'],
+    extensionAlias: { '.js': ['.ts', '.js'] },
   },
 });

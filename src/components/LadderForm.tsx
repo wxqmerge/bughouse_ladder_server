@@ -14,7 +14,7 @@ import {
 import { processNewDayTransformations, isMiniGameTitle, titleToFileName, getNextTitle, SHORTCUT_TO_TITLE, LADDER_COLORS, compareByPseudoRating, formatRatingForExport, getValidationErrorMessage } from "../../shared/utils/constants";
 import { MINI_GAME_FILES, DEFAULT_GAME_RESULTS } from "../../shared/types";
 import { dataService, DataServiceMode } from "../services/dataService";
-import { miniGamesHaveResults } from "../services/miniGameLocalStorage";
+import { miniGamesHaveResults, saveMiniGameCacheSync } from "../services/miniGameLocalStorage";
 import ErrorDialog from "./ErrorDialog";
 import AddPlayerDialog from "./AddPlayerDialog";
 import { BulkPasteDialog } from "./BulkPasteDialog";
@@ -46,6 +46,7 @@ import {
   getKeyPrefix,
   startBatch,
   endBatch,
+  isInBatch,
   clearAllSaveStatus,
   isCellSaved,
   markCellAsSaved,
@@ -461,6 +462,14 @@ export default function LadderForm({
       try {
         // Synchronous save to localStorage — this is the only reliable way
         // to persist data before the page unloads
+        const miniGameFile = dataService.getMiniGameFile();
+        if (miniGameFile) {
+          // Mini-game mode: persist to the MINI-GAME cache key. The old code
+          // wrote mini-game players (mini identities) into ladder_players,
+          // polluting the club cache on every unload.
+          saveMiniGameCacheSync(miniGameFile, players);
+          return;
+        }
         const key = getKeyPrefix() + 'ladder_players';
         localStorage.setItem(key, JSON.stringify(players));
       } catch {
@@ -975,7 +984,11 @@ export default function LadderForm({
 
       if (loadedPlayers.length > 0) {
         const numRounds = 31;
-        removeAllKeysWithPrefix(getKeyPrefix());
+        // Wipe now only for the non-admin path (it saves immediately after).
+        // Admin: the import is still unconfirmed — the wipe is deferred into
+        // handleConfirmImport so Decline (or a page refresh while the dialog
+        // is open) can't destroy the existing ladder.
+        if (!isAdmin) removeAllKeysWithPrefix(getKeyPrefix());
 
         if (sortBy === "rank") {
           loadedPlayers.sort((a, b) => a.rank - b.rank);
@@ -1142,7 +1155,9 @@ export default function LadderForm({
           }
 
           loadedPlayers.sort((a, b) => a.rank - b.rank);
-          removeAllKeysWithPrefix(getKeyPrefix());
+          // Wipe now only for the non-admin path (saves immediately after).
+          // Admin: deferred into handleConfirmImport — see the loadPlayers path.
+          if (!isAdmin) removeAllKeysWithPrefix(getKeyPrefix());
 
           if (!isAdmin) {
             await savePlayers(loadedPlayers);
@@ -1259,6 +1274,10 @@ export default function LadderForm({
         throw new Error(message);
       }
 
+      // Import accepted + uploaded: wipe the old set now (deferred from load —
+      // see the loadPlayers/loadZipFile paths), then persist. Wiping only on
+      // upload success means a failed upload leaves the local cache untouched.
+      removeAllKeysWithPrefix(getKeyPrefix());
       await savePlayers(pendingImport.players, false, true);
       log('[LOAD_FILE]', '✓ Import uploaded to server');
       (window as any).__ladder_setStatus?.(null);
@@ -1707,9 +1726,12 @@ const handleRandomResult = (setter: (value: string) => void) => {
 
        log('[ENTER_GAMES]', (is4Player ? '4P' : '2P') + ' OUTPUT: "' + resultToStore + '"');
 
-       // Find first empty round for each player (they don't need to be in the same round)
+       // Find first empty round for each player (they don't need to be in the same
+       // round). Reads playersRef.current, NOT the `players` closure: two rapid
+       // submissions would otherwise both see the same "first empty" round and
+       // collide (the ref is updated synchronously by every mutation path).
        const findFirstEmpty = (playerRank: number): number => {
-         const p = players.find(pl => pl.rank === playerRank);
+         const p = playersRef.current.find(pl => pl.rank === playerRank);
          if (!p || !p.gameResults) return 30;
          for (let r = 0; r < 31; r++) {
            const v = p.gameResults[r]?.replace(/_+$/, "") || "";
@@ -1806,20 +1828,26 @@ const handleRandomResult = (setter: (value: string) => void) => {
         return;
       }
 
-       // Helper: fill a player's cell at a specific round (in override mode, always overwrite)
-       // Returns a NEW players array (immutable — prevents SSE refresh from losing mutations)
-       const fillCell = (playersArr: PlayerData[], playerRank: number, roundIdx: number, resultStr: string): PlayerData[] => {
-        return playersArr.map(p => {
+       // Helper: fill a player's cell at a specific round (in override mode, always overwrite).
+       // Returns the NEW players array (immutable — prevents SSE refresh from losing
+       // mutations) plus whether a cell was actually written: deltas must only be
+       // queued for real writes, or the server buffer receives writes that never
+       // happened locally (phantom deltas on skipped/missing cells).
+       const fillCell = (playersArr: PlayerData[], playerRank: number, roundIdx: number, resultStr: string): { players: PlayerData[]; wrote: boolean } => {
+        let wrote = false;
+        const mapped = playersArr.map(p => {
           if (p.rank !== playerRank || roundIdx < 0 || roundIdx >= 31) return p;
           const currentResults = [...(p.gameResults || [])];
            if (isEnterGamesOverride) {
             currentResults[roundIdx] = resultStr;
+            wrote = true;
             if (shouldLog(5)) console.log("[ENTER_GAMES] Overwrote cell P" + playerRank + " R" + (roundIdx + 1) + ': "' + resultStr + '"');
             log('[ENTER_GAMES]', 'Overwrote cell P' + playerRank + ' R' + (roundIdx + 1) + ': "' + resultStr + '"');
           } else {
             const existingValue = currentResults[roundIdx]?.replace(/_+$/, "") || "";
             if (!existingValue.trim()) {
               currentResults[roundIdx] = resultStr;
+              wrote = true;
               if (shouldLog(5)) console.log("[ENTER_GAMES] Filled cell P" + playerRank + " R" + (roundIdx + 1) + ': "' + resultStr + '"');
               log('[ENTER_GAMES]', 'Filled cell P' + playerRank + ' R' + (roundIdx + 1) + ': "' + resultStr + '"');
             } else {
@@ -1831,24 +1859,38 @@ const handleRandomResult = (setter: (value: string) => void) => {
           }
           return { ...p, gameResults: currentResults };
         });
+        return { players: mapped, wrote };
       };
 
-       let updatedPlayers = players;
+       // Base on playersRef.current — the freshest synchronous state (see
+       // findFirstEmpty); the `players` closure can be one submission stale.
+       let updatedPlayers = playersRef.current;
+       const writtenDeltas: { playerRank: number; round: number }[] = [];
 
        if (is4Player) {
-         updatedPlayers = fillCell(updatedPlayers, p1Rank, r1, resultToStore);
-         updatedPlayers = fillCell(updatedPlayers, p2Rank, r2, resultToStore);
-         updatedPlayers = fillCell(updatedPlayers, p3Rank, r3, resultToStore);
-         updatedPlayers = fillCell(updatedPlayers, p4Rank, r4, resultToStore);
-         addDelta({ type: 'GAME_RESULT', playerRank: p1Rank, round: r1, result: resultToStore });
-         addDelta({ type: 'GAME_RESULT', playerRank: p2Rank, round: r2, result: resultToStore });
-         addDelta({ type: 'GAME_RESULT', playerRank: p3Rank, round: r3, result: resultToStore });
-         addDelta({ type: 'GAME_RESULT', playerRank: p4Rank, round: r4, result: resultToStore });
+         let fill = fillCell(updatedPlayers, p1Rank, r1, resultToStore);
+         updatedPlayers = fill.players;
+         if (fill.wrote) writtenDeltas.push({ playerRank: p1Rank, round: r1 });
+         fill = fillCell(updatedPlayers, p2Rank, r2, resultToStore);
+         updatedPlayers = fill.players;
+         if (fill.wrote) writtenDeltas.push({ playerRank: p2Rank, round: r2 });
+         fill = fillCell(updatedPlayers, p3Rank, r3, resultToStore);
+         updatedPlayers = fill.players;
+         if (fill.wrote) writtenDeltas.push({ playerRank: p3Rank, round: r3 });
+         fill = fillCell(updatedPlayers, p4Rank, r4, resultToStore);
+         updatedPlayers = fill.players;
+         if (fill.wrote) writtenDeltas.push({ playerRank: p4Rank, round: r4 });
        } else {
-         updatedPlayers = fillCell(updatedPlayers, p1Rank, r1, resultToStore);
-         updatedPlayers = fillCell(updatedPlayers, p2Rank, r2, resultToStore);
-         addDelta({ type: 'GAME_RESULT', playerRank: p1Rank, round: r1, result: resultToStore });
-         addDelta({ type: 'GAME_RESULT', playerRank: p2Rank, round: r2, result: resultToStore });
+         let fill = fillCell(updatedPlayers, p1Rank, r1, resultToStore);
+         updatedPlayers = fill.players;
+         if (fill.wrote) writtenDeltas.push({ playerRank: p1Rank, round: r1 });
+         fill = fillCell(updatedPlayers, p2Rank, r2, resultToStore);
+         updatedPlayers = fill.players;
+         if (fill.wrote) writtenDeltas.push({ playerRank: p2Rank, round: r2 });
+       }
+       // Only cells actually written get deltas (phantom-delta fix)
+       for (const d of writtenDeltas) {
+         addDelta({ type: 'GAME_RESULT', playerRank: d.playerRank, round: d.round, result: resultToStore });
        }
 
     // Commit filled cells to state BEFORE async recalculateAndSave to prevent
@@ -1966,6 +2008,15 @@ const handleRandomResult = (setter: (value: string) => void) => {
 
   const recalculateRatings = async () => {
     console.debug(`>>> [BUTTON PRESSED] Recalculate Ratings - ${players.length} players, isAdmin=${isAdmin}`);
+
+    // Mini-game mode guard: recalculation + the club-ladder sanity check
+    // below operate on the CLUB dataset; in the mini-game view `players` is
+    // the tournament snapshot, so recalculation would abort on bogus
+    // divergence (or write recalculated "club" ratings into the mini file).
+    if (dataService.getMiniGameFile()) {
+      alert('Exit the mini-game view before recalculating ratings.');
+      return;
+    }
 
     try {
       (window as any).__ladder_setStatus?.(`Recalculating ratings...`);
@@ -2147,6 +2198,13 @@ const handleRandomResult = (setter: (value: string) => void) => {
       console.error('[RECALC] Stack:', err instanceof Error ? err.stack : 'N/A');
       (window as any).__ladder_setStatus?.('Recalculate failed - see console');
       setTimeout(() => (window as any).__ladder_setStatus?.(null), 5000);
+    } finally {
+      // Batch-leak safety net: any path that skips its endBatch (the errors
+      // dialog return above, a throw caught above) would otherwise leave the
+      // batch buffer open — every later savePlayers would buffer into the
+      // stale buffer and never commit. Paths that already ended their batch
+      // leave isInBatch() false and are skipped.
+      if (isInBatch()) await endBatch();
     }
   };
 
@@ -5086,140 +5144,6 @@ const handleDeleteConfirm = () => {
           </div>
          )}
 
-        {showVersionWarningDialog && (
-          <div
-            style={{
-              position: "fixed",
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              backgroundColor: "rgba(0, 0, 0, 0.5)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              zIndex: 10002,
-            }}
-          >
-            <div
-              style={{
-                backgroundColor: "white",
-                borderRadius: "0.75rem",
-                padding: "2rem",
-                maxWidth: "450px",
-                width: "90%",
-                boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.1)",
-              }}
-            >
-              <div style={{ fontSize: "1.25rem", fontWeight: 600, marginBottom: "1.5rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <span>⚠️</span> Version Mismatch Detected
-              </div>
-              
-              <div style={{ marginBottom: "1.5rem", padding: "1rem", backgroundColor: "#fef3c7", borderRadius: "0.5rem", border: "1px solid #fbbf24" }}>
-                <div style={{ fontSize: "0.875rem", color: "#92400e", marginBottom: "0.5rem" }}>
-                  Client version and server version do not match.
-                </div>
-                <div style={{ fontSize: "0.875rem", color: "#92400e" }}>
-                  Client: <strong>{import.meta.env.PACKAGE_VERSION}</strong> &nbsp;|&nbsp; Server: <strong>{serverVersion}</strong>
-                </div>
-              </div>
-              
-              <div style={{ display: "flex", gap: "0.75rem" }}>
-                <button
-                  onClick={() => { debugClick("VersionWarning:Cancel"); setShowVersionWarningDialog(false); }}
-                  style={{
-                    flex: 1,
-                    padding: "0.75rem 1rem",
-                    backgroundColor: "#ef4444",
-                    color: "white",
-                    border: "none",
-                    borderRadius: "0.5rem",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                    fontSize: "1rem",
-                  }}
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={async () => {
-                    debugClick("VersionWarning:Enter Admin Mode");
-                    setShowVersionWarningDialog(false);
-                    const serverUrl = getServerUrl();
-                    if (!serverUrl) {
-                      setIsAdmin(true);
-                      return;
-                    }
-                    const lockInfo = await getAdminLockInfo();
-                    if (lockInfo.adminBlocked) {
-                      alert("Admin mode is not available:\n\nThe server does not have an admin API key configured. Contact your server administrator to set ADMIN_API_KEY in the server environment.");
-                      return;
-                    }
-                    if (lockInfo.serverReachable === false) {
-                      alert("Cannot reach admin server. Please check:\n\n- Server URL is correct\n- Server is running\n- Network connection is active\n\nServer: " + serverUrl);
-                      return;
-                    }
-                    if (lockInfo.locked && lockInfo.holderId !== getClientId()) {
-                      setOverrideLockHolder(lockInfo.holderName || "Another user");
-                      setOverrideTimeout(Math.ceil((lockInfo.expiresAt! - Date.now()) / 1000));
-                      setShowOverrideDialog(true);
-                      return;
-                    }
-                    const acquired = await tryAcquireAdminLock();
-                    if (acquired) {
-                      setIsAdmin(true);
-                    } else {
-                      const lockInfo2 = await getAdminLockInfo();
-                      if (lockInfo2.serverReachable === false) {
-                        alert("Cannot reach admin server. Please check your connection.");
-                        return;
-                      }
-                      if (lockInfo2.locked && lockInfo2.holderId !== getClientId()) {
-                        setOverrideLockHolder(lockInfo2.holderName || "Another user");
-                        const expiresAt = lockInfo2.expiresAt;
-                        if (expiresAt && expiresAt > Date.now()) {
-                          setOverrideTimeout(Math.ceil((expiresAt - Date.now()) / 1000));
-                        } else {
-                          setOverrideTimeout(0);
-                        }
-                        setShowOverrideDialog(true);
-                      } else if (lockInfo2.locked && lockInfo2.holderId === getClientId()) {
-                        const forced = await forceAcquireAdminLock();
-                        if (forced) {
-                          setIsAdmin(true);
-                        } else {
-                          alert("Failed to reacquire admin lock. Try refreshing the page.");
-                        }
-                      } else {
-                        const forced = await forceAcquireAdminLock();
-                        if (forced) {
-                          setIsAdmin(true);
-                        } else {
-                          alert("Failed to acquire admin lock. Check the browser console for details.");
-                        }
-                      }
-                    }
-                  }}
-                  style={{
-                    flex: 1,
-                    padding: "0.75rem 1rem",
-                    backgroundColor: "#f59e0b",
-                    color: "white",
-                    border: "none",
-                    borderRadius: "0.5rem",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                    fontSize: "1rem",
-                  }}
-                >
-                  Proceed Anyway
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-
         <div
           style={{
             position: "fixed",
@@ -5393,6 +5317,139 @@ const handleDeleteConfirm = () => {
 
   return (
     <>
+      {showVersionWarningDialog && (
+        <div
+          style={{
+            position: "fixed",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: "rgba(0, 0, 0, 0.5)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 10002,
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: "white",
+              borderRadius: "0.75rem",
+              padding: "2rem",
+              maxWidth: "450px",
+              width: "90%",
+              boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.1)",
+            }}
+          >
+            <div style={{ fontSize: "1.25rem", fontWeight: 600, marginBottom: "1.5rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <span>⚠️</span> Version Mismatch Detected
+            </div>
+              
+            <div style={{ marginBottom: "1.5rem", padding: "1rem", backgroundColor: "#fef3c7", borderRadius: "0.5rem", border: "1px solid #fbbf24" }}>
+              <div style={{ fontSize: "0.875rem", color: "#92400e", marginBottom: "0.5rem" }}>
+                Client version and server version do not match.
+              </div>
+              <div style={{ fontSize: "0.875rem", color: "#92400e" }}>
+                Client: <strong>{import.meta.env.PACKAGE_VERSION}</strong> &nbsp;|&nbsp; Server: <strong>{serverVersion}</strong>
+              </div>
+            </div>
+              
+            <div style={{ display: "flex", gap: "0.75rem" }}>
+              <button
+                onClick={() => { debugClick("VersionWarning:Cancel"); setShowVersionWarningDialog(false); }}
+                style={{
+                  flex: 1,
+                  padding: "0.75rem 1rem",
+                  backgroundColor: "#ef4444",
+                  color: "white",
+                  border: "none",
+                  borderRadius: "0.5rem",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  fontSize: "1rem",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  debugClick("VersionWarning:Enter Admin Mode");
+                  setShowVersionWarningDialog(false);
+                  const serverUrl = getServerUrl();
+                  if (!serverUrl) {
+                    setIsAdmin(true);
+                    return;
+                  }
+                  const lockInfo = await getAdminLockInfo();
+                  if (lockInfo.adminBlocked) {
+                    alert("Admin mode is not available:\n\nThe server does not have an admin API key configured. Contact your server administrator to set ADMIN_API_KEY in the server environment.");
+                    return;
+                  }
+                  if (lockInfo.serverReachable === false) {
+                    alert("Cannot reach admin server. Please check:\n\n- Server URL is correct\n- Server is running\n- Network connection is active\n\nServer: " + serverUrl);
+                    return;
+                  }
+                  if (lockInfo.locked && lockInfo.holderId !== getClientId()) {
+                    setOverrideLockHolder(lockInfo.holderName || "Another user");
+                    setOverrideTimeout(Math.ceil((lockInfo.expiresAt! - Date.now()) / 1000));
+                    setShowOverrideDialog(true);
+                    return;
+                  }
+                  const acquired = await tryAcquireAdminLock();
+                  if (acquired) {
+                    setIsAdmin(true);
+                  } else {
+                    const lockInfo2 = await getAdminLockInfo();
+                    if (lockInfo2.serverReachable === false) {
+                      alert("Cannot reach admin server. Please check your connection.");
+                      return;
+                    }
+                    if (lockInfo2.locked && lockInfo2.holderId !== getClientId()) {
+                      setOverrideLockHolder(lockInfo2.holderName || "Another user");
+                      const expiresAt = lockInfo2.expiresAt;
+                      if (expiresAt && expiresAt > Date.now()) {
+                        setOverrideTimeout(Math.ceil((expiresAt - Date.now()) / 1000));
+                      } else {
+                        setOverrideTimeout(0);
+                      }
+                      setShowOverrideDialog(true);
+                    } else if (lockInfo2.locked && lockInfo2.holderId === getClientId()) {
+                      const forced = await forceAcquireAdminLock();
+                      if (forced) {
+                        setIsAdmin(true);
+                      } else {
+                        alert("Failed to reacquire admin lock. Try refreshing the page.");
+                      }
+                    } else {
+                      const forced = await forceAcquireAdminLock();
+                      if (forced) {
+                        setIsAdmin(true);
+                      } else {
+                        alert("Failed to acquire admin lock. Check the browser console for details.");
+                      }
+                    }
+                  }
+                }}
+                style={{
+                  flex: 1,
+                  padding: "0.75rem 1rem",
+                  backgroundColor: "#f59e0b",
+                  color: "white",
+                  border: "none",
+                  borderRadius: "0.5rem",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  fontSize: "1rem",
+                }}
+              >
+                Proceed Anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Admin lock override dialog - rendered first to appear on top */}
       {showOverrideDialog && (
         <div
@@ -5837,7 +5894,7 @@ miniGamesHaveResults={miniGamesHaveResultsFlag}
         >
           <thead>
             <tr>
-              {/* tooltip.md: [LadderForm Column Headers] */}
+              {/* [LadderForm Column Headers] */}
               <th
                 key="head-rank"
                 title={tt("Player rank on the ladder")}

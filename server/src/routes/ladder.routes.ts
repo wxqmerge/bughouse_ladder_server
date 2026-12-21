@@ -12,26 +12,9 @@ import { NUM_ROUNDS } from '../../../shared/utils/constants.js';
 import { DEFAULT_GAME_RESULTS } from '../../../shared/types/index.js';
 import { normalizeFileName, handleReadMiniGameFile } from '../utils/miniGameUtils.js';
 import { isValidGameResultInput, isValidResultFormat, firstInvalidPlayerRow } from '../utils/gameValidation.js';
+import { sanitizePlayerUpdates } from '../playerFields.js';
 
 const router = Router();
-
-// Fields a user-key holder may update via PUT /:rank (rank is immutable;
-// gameResults validated separately). Anything else in the body is ignored.
-const PLAYER_UPDATE_FIELDS: Record<string, 'string' | 'number' | 'boolean'> = {
-  group: 'string',
-  lastName: 'string',
-  firstName: 'string',
-  rating: 'number',
-  nRating: 'number',
-  trophyEligible: 'boolean',
-  grade: 'string',
-  num_games: 'number',
-  attendance: 'number',
-  info: 'string',
-  phone: 'string',
-  school: 'string',
-  room: 'string',
-};
 
 function anonHidePII(): boolean {
   // Hide by default: unauthenticated reads of a kids' ladder must not expose
@@ -102,15 +85,13 @@ router.put('/:rank', requireUserKey, writeLimiter, asyncHandler(async (req: Requ
     // Update player fields (whitelist + type-checked)
     const updatedPlayer = { ...ladderData.players[playerIndex] };
     const body = req.body as Record<string, unknown>;
-    for (const [key, value] of Object.entries(body)) {
-      if (key === 'gameResults') {
-        if (Array.isArray(value) && value.length <= NUM_ROUNDS && value.every((v: unknown) => v === null || typeof v === 'string')) {
-          updatedPlayer.gameResults = value as (string | null)[];
-        }
-        continue;
+    if (body.gameResults !== undefined) {
+      if (Array.isArray(body.gameResults) && body.gameResults.length <= NUM_ROUNDS && body.gameResults.every((v: unknown) => v === null || typeof v === 'string')) {
+        updatedPlayer.gameResults = body.gameResults as (string | null)[];
       }
-      const expectedType = PLAYER_UPDATE_FIELDS[key];
-      if (!expectedType || typeof value !== expectedType) continue;
+    }
+    const safeUpdates = sanitizePlayerUpdates(body);
+    for (const [key, value] of Object.entries(safeUpdates)) {
       (updatedPlayer as Record<string, unknown>)[key] = value;
     }
 
@@ -237,13 +218,15 @@ router.put('/', requireUserKey, writeLimiter, asyncHandler(async (req: Request, 
     }
   }
 
-  // Log game results that contain W/L for bulk save
-  for (const p of typedPlayers) {
-    if (p.gameResults) {
-      for (let r = 0; r < p.gameResults.length; r++) {
-        const result = p.gameResults[r];
-        if (result && /[\w]/i.test(result[2] || '')) {
-          console.log('[SERVER_BULK] P' + p.rank + ' R' + r + ': ' + JSON.stringify(result));
+  // Log game results that contain W/L for bulk save (gated: per-cell verbosity)
+  if (shouldLog(5, isNaN(clientDebugLevel) ? undefined : clientDebugLevel)) {
+    for (const p of typedPlayers) {
+      if (p.gameResults) {
+        for (let r = 0; r < p.gameResults.length; r++) {
+          const result = p.gameResults[r];
+          if (result && /[\w]/i.test(result[2] || '')) {
+            console.log('[SERVER_BULK] P' + p.rank + ' R' + r + ': ' + JSON.stringify(result));
+          }
         }
       }
     }
@@ -290,6 +273,7 @@ router.put('/', requireUserKey, writeLimiter, asyncHandler(async (req: Request, 
 
 // Batch update game results (requires user or admin API key)
 router.post('/batch', requireUserKey, writeLimiter, asyncHandler(async (req: Request, res: Response) => {
+  const clientDebugLevel = parseInt(req.headers['x-debug-level'] as string, 10);
   const body = req.body as { deltas?: unknown };
   const deltas = body.deltas;
 
@@ -304,7 +288,9 @@ router.post('/batch', requireUserKey, writeLimiter, asyncHandler(async (req: Req
 
   const typedDeltas = deltas as Array<{ playerRank: number; round: number; result: string }>;
 
-  console.log('[SERVER_BATCH] Received deltas:', JSON.stringify(typedDeltas));
+  if (shouldLog(5, isNaN(clientDebugLevel) ? undefined : clientDebugLevel)) {
+    console.log('[SERVER_BATCH] Received deltas:', JSON.stringify(typedDeltas));
+  }
 
   // Read-apply-write as one transaction so concurrent writers can't lose updates
   const results: any[] = await withFileLock(async () => {
@@ -340,7 +326,9 @@ router.post('/batch', requireUserKey, writeLimiter, asyncHandler(async (req: Req
 
       const oldResult = player.gameResults[delta.round];
       player.gameResults[delta.round] = delta.result;
-      console.log('[SERVER_BATCH] Stored P' + delta.playerRank + ' R' + delta.round + ': ' + JSON.stringify(oldResult) + ' -> ' + JSON.stringify(delta.result));
+      if (shouldLog(5, isNaN(clientDebugLevel) ? undefined : clientDebugLevel)) {
+        console.log('[SERVER_BATCH] Stored P' + delta.playerRank + ' R' + delta.round + ': ' + JSON.stringify(oldResult) + ' -> ' + JSON.stringify(delta.result));
+      }
       ladderData.players[playerIndex] = player;
       results.push({ playerRank: delta.playerRank, round: delta.round, success: true });
     }

@@ -374,66 +374,8 @@ body {
     font-family: Arial, sans-serif;
   }
 
-  /* ====== MINIGAME LABEL ====== */
-
-  /* ladder_name: (150, 200) twips */
-  .pl-ladder-mg {
-    position: absolute;
-    left: 2.5%;
-    top: 13.8%;
-    font-size: 6pt;
-    font-family: Arial, sans-serif;
-  }
-
-  /* last_name: (1500, 1000) twips */
-  .pl-lastname-mg {
-    position: absolute;
-    left: 24.8%;
-    top: 69.2%;
-    font-size: 12pt;
-    font-family: Arial, sans-serif;
-  }
-
-  /* first_name: (1000, 400) twips → 16.5%, 27.7% */
-  .pl-firstname-mg {
-    position: absolute;
-    left: 16.5%;
-    top: 27.7%;
-    font-size: 30pt;
-    font-family: Arial, sans-serif;
-  }
-
-  /* rank-left: (50, 400) twips */
-  .pl-rank-mg-left {
-    position: absolute;
-    left: 0.8%;
-    top: 27.7%;
-    font-size: 30pt;
-    font-family: Arial, sans-serif;
-  }
-
-  /* rank-right: (4300, 400) twips → 71%, 27.7% */
-  .pl-rank-mg-right {
-    position: absolute;
-    left: 71%;
-    top: 27.7%;
-    font-size: 30pt;
-    font-family: Arial, sans-serif;
-  }
-
-  /* grade: (1300, 1000) twips → 21.5%, 69.2% */
-  .pl-grade-mg {
-    position: absolute;
-    left: 21.5%;
-    top: 69.2%;
-    font-size: 14pt;
-    font-weight: bold;
-    font-family: Arial, sans-serif;
-  }
-
   /* ====== 30/page scaling (xscale=2/3, font_scale=sqrt(2/3)≈0.816) ====== */
-  .print-labels-grid.labels-30 .pl-ladder,
-  .print-labels-grid.labels-30 .pl-ladder-mg { font-size: 4.9pt; }
+  .print-labels-grid.labels-30 .pl-ladder { font-size: 4.9pt; }
 
   .print-labels-grid.labels-30 .pl-group { font-size: 19.6pt; }
 
@@ -448,13 +390,4 @@ body {
   .print-labels-grid.labels-30 .pl-grade { font-size: 10.6pt; }
 
   .print-labels-grid.labels-30 .pl-school { font-size: 8.2pt; }
-
-  .print-labels-grid.labels-30 .pl-firstname-mg { font-size: 24.5pt; }
-
-  .print-labels-grid.labels-30 .pl-rank-mg-left,
-  .print-labels-grid.labels-30 .pl-rank-mg-right { font-size: 24.5pt; }
-
-  .print-labels-grid.labels-30 .pl-lastname-mg { font-size: 9.8pt; }
-
-  .print-labels-grid.labels-30 .pl-grade-mg { font-size: 11.4pt; }
 }

@@ -269,6 +269,80 @@ describe('splitIdentityChanges', () => {
   });
 });
 
+describe('rank drift: name-first matching', () => {
+  it('drifted rank colliding with a different club player does not corrupt that row', () => {
+    // Regression: rank-first matching resolved Smith@9 (drifted onto Jones's
+    // rank) to Jones's row and propagated Smith's identity over Jones.
+    const club = [
+      makePlayer({ rank: 5, lastName: 'Smith', firstName: 'Alice', rating: 1200 }),
+      makePlayer({ rank: 9, lastName: 'Jones', firstName: 'Bob', rating: 1300 }),
+    ];
+    const incoming = [
+      makePlayer({ rank: 9, lastName: 'Smith', firstName: 'Alice', rating: 1200, nRating: 1500 }),
+      makePlayer({ rank: 5, lastName: 'Jones', firstName: 'Bob', rating: 1300, nRating: 1600 }),
+    ];
+
+    const { identityUpdates, miniGamePlayers } = splitIdentityChanges(incoming, club);
+
+    // Rank drift alone is NOT an identity change — no updates fire
+    expect(identityUpdates.length).toBe(0);
+    // Each player resolves to their OWN club row (by name), not the rank collision
+    expect(miniGamePlayers[0].lastName).toBe('Smith');
+    expect(miniGamePlayers[0].rating).toBe(1200);
+    expect(miniGamePlayers[0].nRating).toBe(1500);
+    expect(miniGamePlayers[1].lastName).toBe('Jones');
+    expect(miniGamePlayers[1].rating).toBe(1300);
+    expect(miniGamePlayers[1].nRating).toBe(1600);
+  });
+
+  it('merged rows take the CLUB rank — drift self-heals on save', () => {
+    const club = [makePlayer({ rank: 5, lastName: 'Smith', firstName: 'Alice' })];
+    const mg = [makePlayer({ rank: 9, lastName: 'Smith', firstName: 'Alice', nRating: 1500 })];
+
+    const result = mergeIdentityFromClubLadder(mg, club);
+
+    expect(result[0].rank).toBe(5);
+  });
+
+  it('identity update carries the CLUB rank, not the drifted incoming rank', () => {
+    // Rating genuinely edited AND rank drifted onto an empty slot (7).
+    const club = [makePlayer({ rank: 5, lastName: 'Smith', firstName: 'Alice', rating: 1200 })];
+    const incoming = [makePlayer({ rank: 7, lastName: 'Smith', firstName: 'Alice', rating: 1300, nRating: 1500 })];
+
+    const { identityUpdates } = splitIdentityChanges(incoming, club);
+
+    expect(identityUpdates.length).toBe(1);
+    // The update is keyed to the club row (callers apply via findIndex-by-rank);
+    // copying the drifted rank would reorder the club ladder or orphan the row.
+    expect(identityUpdates[0].rank).toBe(5);
+    expect(identityUpdates[0].rating).toBe(1300); // the real edit propagates
+  });
+
+  it('duplicate names resolve by rank+name agreement, not last-wins', () => {
+    const club = [
+      makePlayer({ rank: 5, lastName: 'Smith', firstName: 'Alice', rating: 1200 }),
+      makePlayer({ rank: 9, lastName: 'Smith', firstName: 'Alice', rating: 1300 }),
+    ];
+    const mg = [makePlayer({ rank: 5, lastName: 'Smith', firstName: 'Alice', nRating: 1500 })];
+
+    const result = mergeIdentityFromClubLadder(mg, club);
+
+    // clubByName would keep the LAST namesake; rank+name agreement must win
+    expect(result[0].rating).toBe(1200);
+  });
+
+  it('player matching neither name nor rank is kept as-is (orphan)', () => {
+    const club = [makePlayer({ rank: 5, lastName: 'Smith', firstName: 'Alice' })];
+    const incoming = [makePlayer({ rank: 9, lastName: 'Ghost', firstName: 'Player', nRating: 1400 })];
+
+    const { identityUpdates, miniGamePlayers } = splitIdentityChanges(incoming, club);
+
+    expect(identityUpdates.length).toBe(0);
+    expect(miniGamePlayers[0].lastName).toBe('Ghost'); // NOT mapped onto Smith@5
+    expect(miniGamePlayers[0].nRating).toBe(1400);
+  });
+});
+
 describe('round-trip: merge then split', () => {
   it('merge then split produces consistent result', () => {
     const club = [makePlayer({ rank: 1, lastName: 'Club', rating: 1200, nRating: 900 })];

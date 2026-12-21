@@ -8,11 +8,38 @@ export const IDENTITY_FIELDS = [
 
 export type IdentityField = (typeof IDENTITY_FIELDS)[number];
 
+function nameKeyOf(p: Pick<PlayerData, 'lastName' | 'firstName'>): string {
+	return `${(p.lastName || '').toLowerCase()}|${(p.firstName || '').toLowerCase()}`;
+}
+
+/**
+ * Resolve the club-ladder row an incoming mini-game player belongs to.
+ * Order of evidence (strongest first):
+ *  1. rank + name agreement — duplicate names still resolve to the right row
+ *  2. name match — rank drifted between the mini-game file and the club
+ *     ladder; matching by rank first here would hand the incoming identity
+ *     to a DIFFERENT club player's row (data corruption)
+ *  3. rank match — identity correction: the row's name was edited and the
+ *     new name is not in the club ladder yet
+ * Returns undefined when neither name nor rank matches the club ladder.
+ */
+function findClubPlayer(
+	clubByRank: Map<number, PlayerData>,
+	clubByName: Map<string, PlayerData>,
+	incoming: PlayerData
+): PlayerData | undefined {
+	const key = nameKeyOf(incoming);
+	const byRank = clubByRank.get(incoming.rank);
+	if (byRank && nameKeyOf(byRank) === key) return byRank;
+	return clubByName.get(key) ?? byRank;
+}
+
 /**
  * For each mini-game player, replace identity fields with club ladder identity.
  * nRating and gameResults are preserved from the mini-game file.
  * Players not found in club ladder keep their existing identity.
- * Matches by rank first, falls back to name.
+ * Matching: see findClubPlayer (name first; rank+name agreement wins;
+ * rank-only fallback for identity corrections).
  */
 export function mergeIdentityFromClubLadder(
 	miniGamePlayers: PlayerData[],
@@ -22,17 +49,12 @@ export function mergeIdentityFromClubLadder(
 	const clubByName = new Map<string, PlayerData>();
 	for (const p of clubPlayers) {
 		clubByRank.set(p.rank, p);
-		const key = `${p.lastName.toLowerCase()}|${p.firstName.toLowerCase()}`;
+		const key = nameKeyOf(p);
 		clubByName.set(key, p);
 	}
 
 	return miniGamePlayers.map(mgPlayer => {
-		let clubPlayer = clubByRank.get(mgPlayer.rank);
-		// Fallback: match by name when rank doesn't align
-		if (!clubPlayer) {
-			const key = `${mgPlayer.lastName.toLowerCase()}|${mgPlayer.firstName.toLowerCase()}`;
-			clubPlayer = clubByName.get(key);
-		}
+		const clubPlayer = findClubPlayer(clubByRank, clubByName, mgPlayer);
 		if (!clubPlayer) {
 			return mgPlayer;
 		}
@@ -55,13 +77,12 @@ export function mergeIdentityFromClubLadderByName(
 ): PlayerData[] {
 	const clubByName = new Map<string, PlayerData>();
 	for (const p of clubPlayers) {
-		const key = `${p.lastName.toLowerCase()}|${p.firstName.toLowerCase()}`;
+		const key = nameKeyOf(p);
 		clubByName.set(key, p);
 	}
 
 	return miniGamePlayers.map(mgPlayer => {
-		const key = `${mgPlayer.lastName.toLowerCase()}|${mgPlayer.firstName.toLowerCase()}`;
-		const clubPlayer = clubByName.get(key);
+		const clubPlayer = clubByName.get(nameKeyOf(mgPlayer));
 		if (!clubPlayer) {
 			return mgPlayer;
 		}
@@ -79,7 +100,8 @@ export function mergeIdentityFromClubLadderByName(
  * snapshot, detect which players had identity changes. Returns:
  * - identityUpdates: players whose identity fields changed (to be written to club ladder)
  * - miniGamePlayers: all players with club identity + original nRating/gameResults
- * Matches by rank first, falls back to name.
+ * Matching: see findClubPlayer (name first; rank+name agreement wins;
+ * rank-only fallback for identity corrections).
  */
 export function splitIdentityChanges(
 	incomingPlayers: PlayerData[],
@@ -89,7 +111,7 @@ export function splitIdentityChanges(
 	const clubByName = new Map<string, PlayerData>();
 	for (const p of clubSnapshot) {
 		clubByRank.set(p.rank, p);
-		const key = `${p.lastName.toLowerCase()}|${p.firstName.toLowerCase()}`;
+		const key = nameKeyOf(p);
 		clubByName.set(key, p);
 	}
 
@@ -97,12 +119,7 @@ export function splitIdentityChanges(
 	const miniGamePlayers: PlayerData[] = [];
 
 	for (const incoming of incomingPlayers) {
-		let clubPlayer = clubByRank.get(incoming.rank);
-		// Fallback: match by name when rank doesn't align
-		if (!clubPlayer) {
-			const key = `${incoming.lastName.toLowerCase()}|${incoming.firstName.toLowerCase()}`;
-			clubPlayer = clubByName.get(key);
-		}
+		const clubPlayer = findClubPlayer(clubByRank, clubByName, incoming);
 		if (!clubPlayer) {
 			// Player not in club ladder — keep as-is
 			miniGamePlayers.push(incoming);
@@ -120,9 +137,13 @@ export function splitIdentityChanges(
 		}
 
    if (identityChanged) {
-			// Only copy identity fields to avoid overwriting club nRating/gameResults
+			// Only copy identity fields to avoid overwriting club nRating/gameResults.
+			// 'rank' stays the club row's: callers apply the update via
+			// findIndex-by-rank, and copying a drifted incoming rank would
+			// reorder the club ladder or orphan the update into a new row.
 			const identityOnly: PlayerData = { ...clubPlayer };
 			for (const field of IDENTITY_FIELDS) {
+				if (field === 'rank') continue;
 				(identityOnly as Partial<Record<IdentityField, unknown>>)[field] = incoming[field];
 			}
 			identityUpdates.push(identityOnly);

@@ -44,17 +44,7 @@ export interface ValidationResult {
   conflictingResults?: { playerRank: number; result: string }[];
 }
 
-export { MINI_GAME_FILES } from '../constants.js';
-
-export const MINI_GAME_DIFFICULTY_ORDER: string[] = [
-  'queen_game.tab',
-  'pawn_game.tab',
-  'kings_cross.tab',
-  'pillar_game.tab',
-  'bishop_game.tab',
-  'bg_game.tab',
-  'bughouse.tab',
-];
+export { MINI_GAME_FILES, MINI_GAME_DIFFICULTY_ORDER } from '../constants.js';
 
 export interface MiniGameData {
   fileName: string;

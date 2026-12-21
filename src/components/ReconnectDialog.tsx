@@ -138,7 +138,7 @@ export function ReconnectDialog({
                   Pull from Server
                 </div>
                 <div style={{ fontSize: "0.8rem", color: "#1e40af", marginTop: "0.25rem" }}>
-                  Discard local changes and download latest data from server
+                  Merge your local changes with the latest server data
                 </div>
               </div>
             </button>
@@ -173,7 +173,7 @@ export function ReconnectDialog({
                   Push to Server
                 </div>
                 <div style={{ fontSize: "0.8rem", color: "#065f46", marginTop: "0.25rem" }}>
-                  Upload local changes and overwrite server data
+                  Send your merged local + server data to the server
                 </div>
               </div>
             </button>
@@ -189,8 +189,9 @@ export function ReconnectDialog({
               color: "#0369a1",
             }}
           >
-            <strong>Note:</strong> Choosing "Pull" will permanently delete your local changes.
-            Choosing "Push" will overwrite the server data with your local version.
+            <strong>Note:</strong> Both options merge: your unconfirmed local changes are kept
+            cell-by-cell on top of the server data (pending deletes are honored). Neither option
+            discards anything.
           </div>
         </div>
       </div>

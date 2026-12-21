@@ -250,13 +250,22 @@ export async function readLadderFile(filePath?: string): Promise<LadderData> {
       }
     }
 
-    // Assign sequential ranks to any players with rank 0 (missing/empty rank field)
+    // Assign sequential ranks to any players with rank 0 (missing/empty rank
+    // field). Two passes: collect explicitly used ranks first, then give each
+    // rank-0 row the lowest unused positive rank — advancing past every
+    // assignment and every explicit rank so duplicates are impossible
+    // (the old single pass handed [3,0,4] a duplicate 4 and [0,0] two 1s).
+    const usedRanks = new Set<number>();
+    for (const player of players) {
+      if (player.rank > 0) usedRanks.add(player.rank);
+    }
     let nextRank = 1;
     for (const player of players) {
       if (player.rank === 0) {
+        while (usedRanks.has(nextRank)) nextRank++;
         player.rank = nextRank;
-      } else {
-        nextRank = Math.max(nextRank, player.rank + 1);
+        usedRanks.add(nextRank);
+        nextRank++;
       }
     }
 

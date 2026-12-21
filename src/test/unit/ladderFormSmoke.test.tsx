@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
-import LadderForm from "./LadderForm";
+import LadderForm from "../../components/LadderForm";
 import "@testing-library/jest-dom";
 
 describe("LadderForm component", () => {

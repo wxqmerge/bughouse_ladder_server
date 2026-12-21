@@ -1,4 +1,4 @@
-import { loadUserSettings, saveLastWorkingConfig, getUserSettingsKey } from '../services/userSettingsStorage';
+import { loadUserSettings, saveUserSettings, saveLastWorkingConfig } from '../services/userSettingsStorage';
 import { gatedFetch } from './requestGate';
 
 /**
@@ -67,8 +67,11 @@ export function isValidServerUrl(url: string, currentHostname?: string): boolean
       if (!currentHostname) {
         currentHostname = window.location.hostname;
       }
-      // Root domain without prefix is invalid for https
-      if (hostname === currentHostname) return false;
+      // Same-origin is VALID: current deployments serve the app and the API
+      // from ONE tunnel host (https://<public-host>/<instance>/dist/), and the
+      // #key= flow stores the page origin as the server URL — rejecting it
+      // broke exactly those deployments on the next load.
+      if (hostname === currentHostname) return true;
       // Must be a subdomain of the current hostname
       if (!hostname.endsWith('.' + currentHostname)) return false;
       return true;
@@ -140,19 +143,20 @@ export function onModeChange(callback: (newMode: string, oldMode: string) => voi
         // Validate stored server URL before using it
         if (!isValidServerUrl(serverUrl)) {
 console.debug('[mode.ts] Stored server URL invalid (missing subdomain prefix), clearing and re-running auto-detection');
-          // Clear the invalid stored URL
+          // Clear the invalid stored URL via saveUserSettings so the key's TTL
+          // stamp (apiKeyTs) and role survive — the old bare setItem wrote a
+          // bare object and silently reset the 14-day expiry clock.
           const settings = loadUserSettings();
-          localStorage.setItem(getUserSettingsKey(), JSON.stringify({ server: '', apiKey: settings.apiKey }));
+          saveUserSettings({ server: '', apiKey: settings.apiKey });
         } else {
           const isValid = await validateServerUrl(serverUrl);
           if (!isValid) {
 console.debug('[mode.ts] Stored server URL unreachable, clearing and re-running auto-detection');
             const settings = loadUserSettings();
-            localStorage.setItem(getUserSettingsKey(), JSON.stringify({ server: '', apiKey: settings.apiKey }));
+            saveUserSettings({ server: '', apiKey: settings.apiKey });
           } else {
             connectionState.configuredForServer = true;
             connectionState.serverUrl = serverUrl;
-            // console.log('[mode.ts] Using USER SETTINGS server:', connectionState.serverUrl);
             connectionState.serverReachable = null;
             connectionState.lastCheckTime = Date.now();
             connectionState.previousMode = null;
@@ -173,8 +177,10 @@ console.debug('[mode.ts] Stored server URL unreachable, clearing and re-running 
    const origin = window.location.origin;
 console.debug('[mode.ts] Auto-detect: origin=', origin, 'subdomainPath=', !!subdomainMatch);
 
-   // Only run same-origin check if NOT in a subdomain path (skip unnecessary requests)
-   if (!subdomainMatch) {
+   // Same-origin check ALWAYS runs: current deployments serve app AND API from
+   // ONE tunnel host (https://<host>/<instance>/dist/), so a /dist/ path does
+   // NOT imply a subdomain API. The subdomain candidate below remains the
+   // fallback (it is gated on !autoDetectedUrl).
      try {
        // Step 1: Check same-origin first
        const healthController = new AbortController();
@@ -213,9 +219,8 @@ console.debug('[mode.ts] Same-origin detection FAILED: healthOk=', healthOk, 'ap
      } catch (e) {
 console.debug('[mode.ts] Same-origin detection threw error:', (e as Error).message);
      }
-   }
 
-  // Step 2: If same-origin failed/skipped, try subdomain-based detection
+  // Step 2: If same-origin failed, try subdomain-based detection
     if (!autoDetectedUrl) {
      try {
        const hostname = window.location.hostname;
@@ -330,7 +335,6 @@ export async function testServerConnection(): Promise<boolean> {
     clearTimeout(healthTimeoutId);
     healthStatus = healthResponse.status;
     healthOk = healthResponse.ok || healthResponse.status === 404;
-    // console.log('[mode.ts] testServerConnection: /health status=', healthStatus);
   } catch (e) {
     clearTimeout(healthTimeoutId);
 console.debug('[mode.ts] testServerConnection: /health error:', (e as Error).message);

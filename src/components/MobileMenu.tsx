@@ -100,7 +100,7 @@ export default function MobileMenu({
     onClose();
   };
 
-  // tooltip.md: [Mobile Menu] File Menu Items
+  // [Mobile Menu] File Menu Items
   const fileItems: MenuItem[] = [
     {
       label: "Load",
@@ -119,7 +119,7 @@ export default function MobileMenu({
 
   const visibleTitles = getVisibleTitles(isAdmin, availableMiniGames);
 
-  // tooltip.md: [Mobile Menu] Title Menu Items
+  // [Mobile Menu] Title Menu Items
   const titleItems: MenuItem[] = visibleTitles.map((title) => {
     const isMiniGame = title !== "Ladder";
     const fileName = isMiniGame ? titleToFileName(title) : null;
@@ -143,7 +143,7 @@ export default function MobileMenu({
     };
   });
 
-  // tooltip.md: [Mobile Menu] Sort Menu Items
+  // [Mobile Menu] Sort Menu Items
   const sortItems: MenuItem[] = [
     {
       label: "By Rank",
@@ -177,7 +177,7 @@ export default function MobileMenu({
     },
   ];
 
-  // tooltip.md: [Mobile Menu] Operations Menu Items
+  // [Mobile Menu] Operations Menu Items
   const operationsItems: MenuItem[] = [
     {
       label: "Recalculate_Save",
@@ -215,7 +215,7 @@ export default function MobileMenu({
           disabled: !writePermission && !isAdmin,
           tooltip: tt("Toggle admin mode for write access"),
         }]),
-    // tooltip.md: [Mobile Menu] Operations Menu Items
+    // [Mobile Menu] Operations Menu Items
     ...(isAdmin && onAddPlayer
        ? [
            {
@@ -249,7 +249,7 @@ export default function MobileMenu({
            },
          ]
        : []),
-    // tooltip.md: [Mobile Menu] Operations Menu Items
+    // [Mobile Menu] Operations Menu Items
     ...(isAdmin && onRestoreBackup
          ? [
              {
@@ -273,7 +273,7 @@ export default function MobileMenu({
          : []),
   ];
 
-  // tooltip.md: [Mobile Menu] View Menu Items
+  // [Mobile Menu] View Menu Items
   const viewItems: MenuItem[] = [
     {
       label: "Zoom 50%",
